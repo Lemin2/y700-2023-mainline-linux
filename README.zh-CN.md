@@ -71,11 +71,15 @@
 - 原生 ARM64 微信输入法集成与毛玻璃软键盘
 - `y700-camera` 触控相机、`y700-screenrec` 录屏工具、`y700-monitor` 触控副屏
 - Steam / FEX-Emu / Proton / Turnip 游戏环境配置与放大字号 SteamOS HUD
-- `CodeBoot` 多系统启动器与可视化刷机工具
+- `CodeBoot` 多系统启动器与浏览器 WebUSB 统一多系统刷机工具（[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)）
 
-没有一起放进这个仓库，一方面是因为完整系统镜像和出厂校准涉及厂商闭源固件版权与设备安全，无法直接二次分发；另一方面桌面交互与工具层本身也是单独维护的。内核补丁、设备树和必要的上游用户态修复会持续在这里更新。
+没有一起放进这个仓库，一方面是因为完整系统镜像和出厂校准涉及厂商闭源固件版权与设备安全，无法直接二次分发；另一方面桌面交互与工具层本身也是单独维护的。内核补丁、设备树和必要的上游用户态修复会持续在这里开源更新。
 
-想看这套完整桌面跑起来是什么效果，或者看开发记录和演示视频，可以去 [rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)。
+相关站点与实机演示：
+
+- 完整 Ubuntu 桌面演示与开发记录：[rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)
+- 同机型 ColorOS 17 免费原包与离线授权：[tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)
+- 已解锁 BL 统一多系统 WebUSB 刷机工具：[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)（支持单系统、双系统或三分区多系统一键刷入；本仓内核持续开源、原包免费分享，网页一键工具作为爱发电赞赏回馈提供给希望省去手工折腾的朋友）
 
 ## 编译内核
 
@@ -105,7 +109,7 @@ out/
 └── SHA256SUMS.txt
 ```
 
-如果在已经打好补丁的同一份源码树上改完重新编，可以加 `SKIP_PATCH=1 ./scripts/build-kernel.sh`。
+如果在已经打好补丁的同一份源码树上改完重新编，可以加 `SKIP_PATCH=1 ./scripts/build-kernel.sh`。如果暂时不想配置交叉编译环境，也可以直接从 [GitHub Releases](https://github.com/Lik-Msj/y700-2023-mainline-linux/releases) 下载由该脚本构建的纯开源预编译内核、设备树与模块包（不含任何厂商闭源固件）。
 
 ## 在平板上安装与启动
 

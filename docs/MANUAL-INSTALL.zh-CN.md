@@ -44,6 +44,8 @@ cd y700-2023-mainline-linux
 - `out/modules/lib/modules/<KREL>/`：已 strip 的内核模块（`<KREL>` 从这个目录名读）
 - `out/SHA256SUMS.txt`：`Image`、DTB 和 `kernel.config` 的校验和（不含模块目录）
 
+不想本地交叉编译的话，也可以直接从 [GitHub Releases](https://github.com/Lik-Msj/y700-2023-mainline-linux/releases) 下载对应版本的纯开源预编译内核与模块归档（仍需自行完成下文第 2 步本机固件提取）。
+
 ---
 
 ## 第 2 步：从自己的平板提取闭源固件
@@ -234,4 +236,4 @@ fastboot reboot
 
 ---
 
-我自己在平板上日常用的完整桌面环境（包含控制中心、快捷磁贴和独立后台服务）不在这个仓库里，演示和开发记录见 [rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)。
+我自己在平板上日常用的完整桌面环境（包含控制中心、快捷磁贴和独立后台服务）不在这个仓库里，演示和开发记录见 [rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)；同机型免费 ColorOS 17 原包见 [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)，已解锁 BL 的统一多系统 WebUSB 刷机工具见 [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)。

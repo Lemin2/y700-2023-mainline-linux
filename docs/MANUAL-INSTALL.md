@@ -44,6 +44,8 @@ The script fetches `linux-7.3.11.tar.xz` from kernel.org, verifies its SHA-256, 
 - `out/modules/lib/modules/<KREL>/` — stripped kernel modules (check `<KREL>` from this folder name)
 - `out/SHA256SUMS.txt` — checksums for `Image`, DTB, and `kernel.config` (excludes modules tree)
 
+If you prefer to skip cross-compiling locally, prebuilt open-source kernel and module archives are also attached to [GitHub Releases](https://github.com/Lik-Msj/y700-2023-mainline-linux/releases) (you still need to extract your own tablet's vendor firmware in Step 2 below).
+
 ---
 
 ## Step 2 — Extract Proprietary Firmware from Your Tablet
@@ -234,4 +236,4 @@ Hold **Power + Volume Down** to enter Fastboot:
 
 ---
 
-The separate desktop setup I daily-drive (control center, Quick Settings tiles, background daemons) is not included in this repository; demos and notes are at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/).
+The separate desktop setup I daily-drive (control center, Quick Settings tiles, background daemons) is not included in this repository; demos and notes are at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/), free ColorOS 17 ROM packages live at [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/), and the unified WebUSB multi-OS flasher is at [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/).
