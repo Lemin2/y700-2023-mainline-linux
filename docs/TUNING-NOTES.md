@@ -92,7 +92,24 @@ General approach only—my pre-tuned Steam/FEX setup and custom HUD are not part
 
 ---
 
-## 7. Related Patches & Deep-Dives
+## 7. CS35L45 Runtime-Suspend Investigation
+
+An earlier silent-playback incident on our TB320FC setup (Ubuntu 26.04.1, Linux `7.3.11`, Y700 UCM2 speaker profile) was tentatively attributed to CS35L45 runtime suspend. A controlled retest did **not** reproduce it.
+
+The retest used `/usr/share/alsa/ucm2/Lenovo/Y700/HiFi.conf` with `Analog PCM Volume` raw `3` (+19 dB) and `Digital PCM Volume` raw `329` (-20 dB), per-unit `persist` calibration (`cal_r`/`cal_ambient` 9111/8990 at 23 °C), and firmware `/lib/firmware/cirrus/spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}`:
+
+1. With both amplifiers at `power/control=on`, play 440 Hz through the default speaker sink while recording from the default PipeWire source (`Internal microphones`, WCD938x AMIC1 + AMIC4). The captured 440 Hz magnitude was `0.157` (left) and `0.136` (right).
+2. Set both `/sys/bus/i2c/devices/*-0030/power/control` and `*-0031/power/control` to `auto`. Both amplifiers stayed active for about 9 s, then reported `runtime_status=suspended` (`autosuspend_delay_ms=3000`).
+3. Play the same 440 Hz file while recording again. The captured 440 Hz magnitude was still `0.157`/`0.136`, unchanged from before suspend.
+4. Set both back to `on`; playback and microphone capture remained normal.
+
+Therefore the runtime-suspend sequence alone does not explain the earlier silence. Disabling runtime PM with a udev rule is not a validated fix and should not be applied as a general workaround. A replacement rule matching `ACTION=="add|bind", SUBSYSTEM=="i2c", KERNELS=="a94000.i2c", ATTR{name}=="cs35l45", ATTR{power/control}="on"` passed `udevadm verify`, matched both devices and set `power/control=on` on a cold boot, but it only masks runtime-PM state. If the failure recurs, capture the UCM2 mixer/routing state (including `SWR_MIC*` selections and speaker links), PipeWire graph state and both `runtime_status` values before attributing it to `cs35l45`.
+
+For reference, Linux `7.3.11` does not mark `CS35L45_REFCLK_INPUT` (`0x2C04`) volatile in `sound/soc/codecs/cs35l45-tables.c`; `regcache_sync()` does restore it. A single-write restore bypasses the multi-step lock sequence in `cs35l45_set_pll()`, and the cached `FREQ` check can then skip reprogramming. That remains a possible PLL issue in principle, but without a reproducer it is not established as the cause of the earlier silence.
+
+---
+
+## 8. Related Patches & Deep-Dives
 
 | Patch / Doc | Area | Summary |
 |---|---|---|

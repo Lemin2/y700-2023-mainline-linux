@@ -92,7 +92,24 @@ ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0
 
 ---
 
-## 7. 相关内核补丁与专题索引
+## 7. CS35L45 runtime suspend 问题排查
+
+此前我们的 TB320FC 环境（Ubuntu 26.04.1、Linux `7.3.11`、Y700 UCM2 扬声器配置）出现过无声播放，曾暂时归因于 CS35L45 runtime suspend。受控复测**未能复现**。
+
+复测使用 `/usr/share/alsa/ucm2/Lenovo/Y700/HiFi.conf`（`Analog PCM Volume` 原始值 `3`，即 +19 dB；`Digital PCM Volume` 原始值 `329`，即 -20 dB）、本机 `persist` 校准（`cal_r`/`cal_ambient` 为 9111/8990、23 °C），以及固件 `/lib/firmware/cirrus/spk{1,2}-cs35l45-dsp1-spk-prot.{wmfw,bin}`：
+
+1. 两路功放保持 `power/control=on`，通过默认扬声器 sink 播放 440 Hz，同时用默认 PipeWire source（`Internal microphones`，WCD938x AMIC1 + AMIC4）回录。左右声道 440 Hz 幅度分别为 `0.157` 和 `0.136`。
+2. 把 `/sys/bus/i2c/devices/*-0030/power/control` 和 `*-0031/power/control` 都设为 `auto`。两路功放保持 active 约 9 秒后均变为 `runtime_status=suspended`（`autosuspend_delay_ms=3000`）。
+3. 在 suspend 后再次播放同一段 440 Hz 并回录，左右声道 440 Hz 幅度仍为 `0.157`/`0.136`，与 suspend 前一致。
+4. 把两路恢复为 `on`，播放和麦克风采集均保持正常。
+
+因此，单独经过 runtime suspend 并不足以解释此前的无声。用 udev 规则禁用 runtime PM 不是经过验证的修复，不应作为通用规避方式推荐。改用 `ACTION=="add|bind", SUBSYSTEM=="i2c", KERNELS=="a94000.i2c", ATTR{name}=="cs35l45", ATTR{power/control}="on"` 的新规则通过了 `udevadm verify`，能匹配两路设备并在冷启动时把 `power/control` 设为 `on`，但这只是屏蔽 runtime PM 状态。若问题再次出现，请先采集 UCM2 mixer/路由状态（包括 `SWR_MIC*` 选择和扬声器链路）、PipeWire 图状态以及两路 `runtime_status`，再判断是否与 `cs35l45` 有关。
+
+补充代码路径：Linux `7.3.11` 的 `sound/soc/codecs/cs35l45-tables.c` 并未把 `CS35L45_REFCLK_INPUT`（`0x2C04`）标记为 volatile，`regcache_sync()` 会恢复它；单次写入会绕过 `cs35l45_set_pll()` 的多步锁定流程，随后缓存 `FREQ` 检查可能跳过重新配置。原理上这仍可能是 PLL 问题，但在没有复现案例前，不能认定它就是此前无声的原因。
+
+---
+
+## 8. 相关内核补丁与专题索引
 
 | 补丁 / 文档 | 涉及范围 | 说明 |
 |---|---|---|
