@@ -26,7 +26,7 @@ Proprietary firmware from Qualcomm, Lenovo, Cirrus Logic, Novatek, or other hard
 
 ## 3. Software Maintained Outside This Repository
 
-The desktop control center, background daemons, multi-OS launcher, and flashing tooling shown on [codecodev.com](https://codecodev.com/en/y700-ubuntu/) are maintained separately outside this repository and carry their own release terms where distributed.
+The desktop control center, background daemons, multi-OS launcher, and flashing tooling shown on [codecodev.com](https://codecodev.com/en/y700-ubuntu/?from=gh_docs) are maintained separately outside this repository and carry their own release terms where distributed.
 
 Nothing outside this repository adds restrictions to or modifies the open-source rights granted by the licenses listed in Section 1 for files inside this repository.
 

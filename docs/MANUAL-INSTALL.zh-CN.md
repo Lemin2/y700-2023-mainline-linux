@@ -13,7 +13,7 @@
 
 - **编译宿主机**（编译本身不需要平板解锁）：x86_64 或 ARM64 Linux，安装 `git`、`curl`、`xz-utils`、`make`、`bc`、`bison`、`flex`、`libssl-dev`、`libelf-dev`、`gcc-aarch64-linux-gnu`。
 - **制盘与刷机工具**：`debootstrap`、`qemu-user-static`（x86_64 宿主机跨架构 chroot 需要）、支持 Header v4 的 `mkbootimg` / `unpack_bootimg`、`adb`、`fastboot`。
-- **平板状态**：Bootloader 已解锁（`fastboot getvar unlocked` 返回 `yes`），电量建议 `≥ 50%`（Fastboot 电压 `≥ 3.85 V`），数据线优先插电脑主板后置 USB 口。动手前也可以先用这个纯本地浏览器只读页面核对底层型号和槽位：[tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/#preflight)。
+- **平板状态**：Bootloader 已解锁（`fastboot getvar unlocked` 返回 `yes`），电量建议 `≥ 50%`（Fastboot 电压 `≥ 3.85 V`），数据线优先插电脑主板后置 USB 口。动手前也可以先用这个纯本地浏览器只读页面核对底层型号和槽位：[tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/?from=gh_docs_zh#preflight)。
 
 ---
 
@@ -267,4 +267,4 @@ fastboot reboot
 
 ---
 
-我自己在平板上日常用的完整桌面环境（包含控制中心、快捷磁贴和独立后台服务）不在这个仓库里，演示和开发记录见 [codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/)；同机型免费 ColorOS 17 原包见 [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)，已解锁 BL 的统一多系统 WebUSB 刷机工具见 [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)。
+我自己在平板上日常用的完整桌面环境（包含控制中心、快捷磁贴和独立后台服务）不在这个仓库里，演示和开发记录见 [codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/?from=gh_docs_zh)；同机型免费 ColorOS 17 原包见 [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/?from=gh_docs_zh)，已解锁 BL 的统一多系统 WebUSB 刷机工具见 [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?from=gh_docs_zh)。

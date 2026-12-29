@@ -71,15 +71,15 @@ The kernel exposes the hardware; to make the tablet comfortable to use day to da
 - Native ARM64 WeType input method integration and frosted on-screen keyboard
 - `y700-camera`, `y700-screenrec`, and `y700-monitor` (2.5K 144 Hz touch second display)
 - Steam / FEX-Emu / Proton / Turnip gaming presets and custom SteamOS HUD
-- `CodeBoot` multi-OS launcher and browser-based WebUSB multi-OS flasher ([tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/))
+- `CodeBoot` multi-OS launcher and browser-based WebUSB multi-OS flasher ([tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?lang=en&from=gh_readme))
 
 They are kept separate for practical reasons: a full system image would inevitably bundle proprietary vendor firmware and per-device calibration (which cannot be redistributed on GitHub), there are security boundaries around flashing/boot tooling, and the desktop layer is developed on its own cadence. Kernel patches, DTS, and upstream fixes stay open here.
 
 Related links & demos:
 
-- Full Ubuntu desktop demos and progress notes: [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/)
-- Free ColorOS 17 ROM & offline license portal (`TB320FC`): [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)
-- Unified WebUSB multi-OS flasher (unlocked BL): [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/) (single ColorOS 17 / Ubuntu, dual-boot, or 3-partition multi-OS; this kernel tree remains open-source and stock ROM packages remain free, while the one-click web flasher is offered as a thank-you to Afdian supporters)
+- Full Ubuntu desktop demos and progress notes: [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/?from=gh_readme)
+- Free ColorOS 17 ROM & offline license portal (`TB320FC`): [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/?from=gh_readme)
+- Unified WebUSB multi-OS flasher (unlocked BL): [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?lang=en&from=gh_readme) (single ColorOS 17 / Ubuntu, dual-boot, or 3-partition multi-OS; this kernel tree remains open-source and stock ROM packages remain free, while the one-click web flasher is offered as a thank-you to Afdian supporters)
 
 ## Building the kernel
 
@@ -113,7 +113,7 @@ For incremental rebuilds on an already-patched tree, run `SKIP_PATCH=1 ./scripts
 
 ## Installing & booting on the tablet
 
-You need an unlocked bootloader (`fastboot getvar unlocked` → `yes`). If you want to verify hardware model, active slot, and lock status before touching anything, there is a local-only WebUSB checker at [tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/#preflight).
+You need an unlocked bootloader (`fastboot getvar unlocked` → `yes`). If you want to verify hardware model, active slot, and lock status before touching anything, there is a local-only WebUSB checker at [tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/?lang=en&from=gh_readme#preflight).
 
 Full instructions covering backups, firmware extraction, Ubuntu rootfs assembly, partitioning, three-image (`boot_b` / `vendor_boot_b` / `dtbo_b`) packing, and recovery are in **[docs/MANUAL-INSTALL.md](docs/MANUAL-INSTALL.md)**.
 
@@ -131,7 +131,7 @@ Full instructions covering backups, firmware extraction, Ubuntu rootfs assembly,
 
 ## Screenshots
 
-Taken on my full Ubuntu desktop setup (including the control center, GNOME extensions, and daemons mentioned above). A fresh Ubuntu install with just this kernel will look different. Video recordings are hosted at [codecodev.com/en/y700-ubuntu/#showcase](https://codecodev.com/en/y700-ubuntu/#showcase).
+Taken on my full Ubuntu desktop setup (including the control center, GNOME extensions, and daemons mentioned above). A fresh Ubuntu install with just this kernel will look different. Video recordings are hosted at [codecodev.com/en/y700-ubuntu/#showcase](https://codecodev.com/en/y700-ubuntu/?from=gh_readme#showcase).
 
 <table>
   <tr>

@@ -71,15 +71,15 @@
 - 原生 ARM64 微信输入法集成与毛玻璃软键盘
 - `y700-camera` 触控相机、`y700-screenrec` 录屏工具、`y700-monitor` 触控副屏
 - Steam / FEX-Emu / Proton / Turnip 游戏环境配置与放大字号 SteamOS HUD
-- `CodeBoot` 多系统启动器与浏览器 WebUSB 统一多系统刷机工具（[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)）
+- `CodeBoot` 多系统启动器与浏览器 WebUSB 统一多系统刷机工具（[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?from=gh_readme_zh)）
 
 没有一起放进这个仓库，一方面是因为完整系统镜像和出厂校准涉及厂商闭源固件版权与设备安全，无法直接二次分发；另一方面桌面交互与工具层本身也是单独维护的。内核补丁、设备树和必要的上游用户态修复会持续在这里开源更新。
 
 相关站点与实机演示：
 
-- 完整 Ubuntu 桌面演示与开发记录：[codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/)
-- 同机型 ColorOS 17 免费原包与离线授权：[tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)
-- 已解锁 BL 统一多系统 WebUSB 刷机工具：[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)（支持单系统、双系统或三分区多系统一键刷入；本仓内核持续开源、原包免费分享，网页一键工具作为爱发电赞赏回馈提供给希望省去手工折腾的朋友）
+- 完整 Ubuntu 桌面演示与开发记录：[codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/?from=gh_readme_zh)
+- 同机型 ColorOS 17 免费原包与离线授权：[tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/?from=gh_readme_zh)
+- 已解锁 BL 统一多系统 WebUSB 刷机工具：[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?from=gh_readme_zh)（支持单系统、双系统或三分区多系统一键刷入；本仓内核持续开源、原包免费分享，网页一键工具作为爱发电赞赏回馈提供给希望省去手工折腾的朋友）
 
 ## 编译内核
 
@@ -113,7 +113,7 @@ out/
 
 ## 在平板上安装与启动
 
-刷机前需要解锁 Bootloader（`fastboot getvar unlocked` 返回 `yes`）。动手前如果只想先核对底层型号、槽位和锁状态，可以用这个纯浏览器本地只读工具：[tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/#preflight)。
+刷机前需要解锁 Bootloader（`fastboot getvar unlocked` 返回 `yes`）。动手前如果只想先核对底层型号、槽位和锁状态，可以用这个纯浏览器本地只读工具：[tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/?from=gh_readme_zh#preflight)。
 
 从备份、提固件、做 Ubuntu 根文件系统、分区、打包 `boot_b` / `vendor_boot_b` / `dtbo_b` 到切槽救砖的完整步骤，见 **[docs/MANUAL-INSTALL.zh-CN.md](docs/MANUAL-INSTALL.zh-CN.md)**。
 
@@ -131,7 +131,7 @@ out/
 
 ## 实机截图
 
-以下截图拍自我平时使用的完整 Ubuntu 桌面环境（包含上文提到的控制中心、快捷磁贴和桌面工具），只编本仓库内核加原生 Ubuntu 界面会不一样。完整录屏在 [codecodev.com/y700-ubuntu/#showcase](https://codecodev.com/y700-ubuntu/#showcase)。
+以下截图拍自我平时使用的完整 Ubuntu 桌面环境（包含上文提到的控制中心、快捷磁贴和桌面工具），只编本仓库内核加原生 Ubuntu 界面会不一样。完整录屏在 [codecodev.com/y700-ubuntu/#showcase](https://codecodev.com/y700-ubuntu/?from=gh_readme_zh#showcase)。
 
 <table>
   <tr>

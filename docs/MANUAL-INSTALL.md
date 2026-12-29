@@ -13,7 +13,7 @@ This guide is for developers comfortable with Linux bring-up. It walks through b
 
 - **Build host** (building the kernel does not require an unlocked tablet): x86_64 or ARM64 Linux with `git`, `curl`, `xz-utils`, `make`, `bc`, `bison`, `flex`, `libssl-dev`, `libelf-dev`, `gcc-aarch64-linux-gnu`.
 - **Rootfs & flashing tools**: `debootstrap`, `qemu-user-static` (for x86_64 cross-chroot), Header v4-capable `mkbootimg` / `unpack_bootimg`, `adb`, `fastboot`.
-- **Tablet**: unlocked bootloader (`fastboot getvar unlocked` → `yes`), charge `≥ 50%` (Fastboot voltage `≥ 3.85 V`), and a reliable cable on a rear USB port. You can also run a read-only local check in the browser first: [tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/#preflight).
+- **Tablet**: unlocked bootloader (`fastboot getvar unlocked` → `yes`), charge `≥ 50%` (Fastboot voltage `≥ 3.85 V`), and a reliable cable on a rear USB port. You can also run a read-only local check in the browser first: [tool.codecodev.com/adb/#preflight](https://tool.codecodev.com/adb/?lang=en&from=gh_docs#preflight).
 
 ---
 
@@ -267,4 +267,4 @@ Hold **Power + Volume Down** to enter Fastboot:
 
 ---
 
-The separate desktop setup I daily-drive (control center, Quick Settings tiles, background daemons) is not included in this repository; demos and notes are at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/), free ColorOS 17 ROM packages live at [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/), and the unified WebUSB multi-OS flasher is at [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/).
+The separate desktop setup I daily-drive (control center, Quick Settings tiles, background daemons) is not included in this repository; demos and notes are at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/?from=gh_docs), free ColorOS 17 ROM packages live at [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/?from=gh_docs), and the unified WebUSB multi-OS flasher is at [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?lang=en&from=gh_docs).

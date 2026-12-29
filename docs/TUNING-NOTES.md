@@ -106,4 +106,4 @@ General approach only—my pre-tuned Steam/FEX setup and custom HUD presets are 
 | `0010` | `wl2864c` / `fsa4480` | Camera regulator & Type-C switch system-sleep PM |
 | [Short-Edge USB-C & GameSir G8](SHORT-EDGE-USB-AND-G8-FIX.md) | USB 2.0 mux / `SC2150` | `TLMM GPIO 88` mux & `GPIO 28/29` handling (auto-daemon lives outside this repo) |
 
-Demos and updates for my full desktop setup live at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/).
+Demos and updates for my full desktop setup live at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/?from=gh_docs).

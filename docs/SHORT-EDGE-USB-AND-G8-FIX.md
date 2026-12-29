@@ -144,4 +144,4 @@ Stock Android runs the same signed `adsp.b14` firmware. Inspecting stock Android
 
 ---
 
-The automatic switching and rescue daemon runs as part of my separate desktop setup; demos and notes are at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/).
+The automatic switching and rescue daemon runs as part of my separate desktop setup; demos and notes are at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/?from=gh_docs).
