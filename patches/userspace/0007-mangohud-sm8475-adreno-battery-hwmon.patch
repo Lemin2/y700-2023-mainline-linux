@@ -1,0 +1,379 @@
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index 709bcb6..b4ba58e 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -10,6 +10,7 @@
+ #include "imgui_impl_glfw.h"
+ #include "imgui_impl_opengl3.h"
+ #include <stdio.h>
++#include <chrono>
+ #include <thread>
+ #include <unistd.h>
+ #include "../overlay.h"
+@@ -306,7 +307,7 @@ static bool render(GLFWwindow* window, overlay_params& real_params) {
+     int w, h;
+     glfwGetWindowSize(window, &w, &h);
+     window_size_changed = w != window_size.x || h != window_size.y;
+-    if (real_params.enabled[OVERLAY_PARAM_ENABLED_horizontal])
++    if (real_params.enabled[OVERLAY_PARAM_ENABLED_horizontal] && screenWidth > 0 && screenHeight > 0)
+     // trying to reduce height will break direct scanout in some cases
+     // just leave it for now, we'll revisit it in server
+     glfwSetWindowSize(window, screenWidth, screenHeight);
+@@ -366,6 +367,9 @@ int main(int, char**)
+             vendorID = 0x1002;
+         } else if (deviceName.find("Intel") != std::string::npos) {
+             vendorID = 0x8086;
++        } else if (deviceName.find("FD") != std::string::npos
++        || deviceName.find("Adreno") != std::string::npos){
++            vendorID = 0x5143;
+         } else {
+             vendorID = 0x10de;
+         }
+@@ -382,10 +386,38 @@ int main(int, char**)
+     XChangeProperty(x11_display, x11_window, noFocusAtom, XA_CARDINAL, 32,
+                     PropModeReplace, (unsigned char *)&value, 1);
+     // Main loop
++    auto calc_cfg_hash = [](const overlay_params& p) -> uint64_t {
++        uint64_t h = 14695981039346656037ULL ^ (uint64_t)p.font_params_hash;
++        for (int i = 0; i < OVERLAY_PARAM_ENABLED_MAX; ++i) {
++            h ^= (uint64_t)(p.enabled[i] ? 1 : 0);
++            h *= 1099511628211ULL;
++        }
++        h ^= (uint64_t)(p.no_display ? 1 : 0);
++        h *= 1099511628211ULL;
++        h ^= (uint64_t)p.font_size;
++        return h;
++    };
++    auto last_render_tp = std::chrono::steady_clock::now() - std::chrono::seconds(1);
++    uint64_t last_cfg_hash = 0;
+     while (!glfwWindowShouldClose(window)){
+         real_params = get_params();
+         check_keybinds(*real_params);
+-        if (!real_params->no_display && new_frame){
++        bool do_render = false;
++        {
++            std::lock_guard<std::mutex> lk(mangoapp_m);
++            if (!real_params->no_display) {
++                auto now_tp = std::chrono::steady_clock::now();
++                auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now_tp - last_render_tp).count();
++                uint64_t cfg_hash = calc_cfg_hash(*real_params);
++                if ((new_frame && elapsed_ms >= 100) || cfg_hash != last_cfg_hash || mangoapp_paused) {
++                    do_render = true;
++                    new_frame = false;
++                    last_render_tp = now_tp;
++                    last_cfg_hash = cfg_hash;
++                }
++            }
++        }
++        if (do_render){
+             if (mangoapp_paused){
+                 glfwShowWindow(window);
+                 render(window, *real_params);
+@@ -423,6 +455,9 @@ int main(int, char**)
+             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+ 
+             glfwSwapBuffers(window);
++        } else if (!real_params->no_display) {
++            // Sleep briefly between 10 Hz HUD redraws so mangoapp doesn't burn GPU/compositor
++            usleep(20000);
+         } else if (!mangoapp_paused) {
+             glClearColor(0, 0, 0, 0);
+             glClear(GL_COLOR_BUFFER_BIT);
+diff --git a/src/battery.cpp b/src/battery.cpp
+index 1612bff..36c7ad1 100644
+--- a/src/battery.cpp
++++ b/src/battery.cpp
+@@ -12,8 +12,20 @@ void BatteryStats::numBattery() {
+     }
+     fs::path path("/sys/class/power_supply/");
+     for (auto& p : fs::directory_iterator(path)) {
++        if (batteryCount >= 2)
++            break;
+         string fileName = p.path().filename();
+-        if (fileName.find("BAT") != std::string::npos) {
++        bool is_sys_batt = (fileName.find("BAT") != std::string::npos);
++        if (!is_sys_batt) {
++            std::string ptype, pscope;
++            std::ifstream tf(p.path().string() + "/type");
++            std::getline(tf, ptype);
++            std::ifstream sf(p.path().string() + "/scope");
++            std::getline(sf, pscope);
++            if (ptype == "Battery" && pscope != "Device")
++                is_sys_batt = true;
++        }
++        if (is_sys_batt) {
+             battPath[batteryCount] = p.path();
+             batteryCount += 1;
+         }
+@@ -152,9 +164,26 @@ float BatteryStats::getTimeRemaining() {
+     float charge = 0.0f;
+ 
+     for (int i = 0; i < batt_count; i++) {
++        if (state[i] != "Discharging")
++            continue;
++
+         string syspath = battPath[i];
++        string time_to_empty = syspath + "/time_to_empty_avg";
++        if (fs::exists(time_to_empty)) {
++            std::ifstream input_tte(time_to_empty);
++            std::string line;
++            if (std::getline(input_tte, line)) {
++                try {
++                    float secs = stof(line);
++                    if (secs > 0.0f && secs < 360000.0f)
++                        return secs / 3600.0f;
++                } catch (...) {}
++            }
++        }
++
+         string current_now = syspath + "/current_now";
+         string charge_now = syspath + "/charge_now";
++        string charge_counter = syspath + "/charge_counter";
+         string energy_now = syspath + "/energy_now";
+         string voltage_now = syspath + "/voltage_now";
+         string power_now = syspath + "/power_now";
+@@ -196,6 +225,12 @@ float BatteryStats::getTimeRemaining() {
+             if (std::getline(input, line)) {
+                 charge += stof(line);
+             }
++        } else if (fs::exists(charge_counter)) {
++            std::ifstream input(charge_counter);
++            std::string line;
++            if (std::getline(input, line)) {
++                charge += stof(line);
++            }
+         } else if (fs::exists(energy_now) && fs::exists(voltage_now)) {
+             float energy = 0.0f;
+             float voltage = 0.0f;
+diff --git a/src/cpu.cpp b/src/cpu.cpp
+index f46faba..9a932c3 100644
+--- a/src/cpu.cpp
++++ b/src/cpu.cpp
+@@ -567,6 +567,7 @@ bool CPUStats::GetCpuFile() {
+     std::smatch match;
+ 
+     auto dirs = ls(hwmon.c_str());
++    std::string fallback_path, fallback_input;
+     for (auto& dir : dirs) {
+         path = hwmon + dir;
+         name = read_line(path + "/name");
+@@ -593,7 +594,7 @@ bool CPUStats::GetCpuFile() {
+         } else if (name == "it8603") {
+             find_input(path, "temp", input, "temp1");
+             break;
+-        } else if (starts_with(name, "cpuss0_")) {
++        } else if (starts_with(name, "cpuss0_") || name == "cpu7_top_thermal") {
+             find_fallback_input(path, "temp1", input);
+             break;
+         } else if (starts_with(name, "nct")) {
+@@ -610,8 +611,9 @@ bool CPUStats::GetCpuFile() {
+             find_input(path, "temp", input, "Node 0 Max");
+             break;
+         } else if (std::regex_match(name, match, std::regex("cpu\\d*_thermal"))) {
+-            find_fallback_input(path, "temp1", input);
+-            break;
++            if (fallback_input.empty() && find_fallback_input(path, "temp1", fallback_input))
++                fallback_path = path;
++            path.clear();
+         } else if (name == "apm_xgene") {
+             find_input(path, "temp", input, "SoC Temperature");
+             break;
+@@ -620,6 +622,11 @@ bool CPUStats::GetCpuFile() {
+         }
+     }
+ 
++    if (path.empty() && !fallback_input.empty()) {
++        path = fallback_path;
++        input = fallback_input;
++    }
++
+     if (path.empty()) {
+         try {
+             check_thermal_zones(path, input);
+diff --git a/src/gpu_fdinfo.cpp b/src/gpu_fdinfo.cpp
+index 0fdd99e..f2897c8 100644
+--- a/src/gpu_fdinfo.cpp
++++ b/src/gpu_fdinfo.cpp
+@@ -55,7 +55,9 @@ void GPU_fdinfo::find_fd()
+                 client_id = val;
+         }
+ 
+-        if (!driver.empty() && driver == module) {
++        const std::string fdinfo_driver = (module == "msm_dpu") ? "msm" : module;
++
++        if (!driver.empty() && driver == fdinfo_driver) {
+             total++;
+             SPDLOG_TRACE(
+                 "driver = \"{}\", pdev = \"{}\", "
+@@ -67,7 +69,7 @@ void GPU_fdinfo::find_fd()
+ 
+         if (
+             driver.empty() || client_id.empty() ||
+-            driver != module || pdev != pci_dev ||
++            driver != fdinfo_driver || pdev != pci_dev ||
+             client_ids.find(client_id) != client_ids.end()
+         )
+             continue;
+@@ -155,7 +157,8 @@ float GPU_fdinfo::get_memory_used()
+         if (mem.empty())
+             continue;
+ 
+-        std::string unit = mem.substr(mem.rfind(" ") + 1);
++        auto sp = mem.rfind(" ");
++        std::string unit = (sp != std::string::npos) ? mem.substr(sp + 1) : "";
+         uint64_t val = std::stoull(mem);
+ 
+         if (unit == "KiB")
+@@ -175,9 +178,11 @@ void GPU_fdinfo::find_hwmon_sensors()
+ {
+     std::string hwmon;
+ 
+-    if (module == "msm")
+-        hwmon = find_hwmon_sensor_dir("gpu");
+-    else if (module == "panfrost" || module == "panthor")
++    if (module == "msm" || module == "msm_dpu") {
++        hwmon = find_hwmon_sensor_dir("gpu_top_thermal");
++        if (hwmon.empty())
++            hwmon = find_hwmon_sensor_dir("gpu");
++    } else if (module == "panfrost" || module == "panthor")
+         hwmon = find_hwmon_sensor_dir("gpu_thermal");
+     else
+         hwmon = find_hwmon_dir();
+@@ -291,6 +296,7 @@ void GPU_fdinfo::get_current_hwmon_readings()
+         if (!sensor->stream.is_open())
+             continue;
+ 
++        sensor->stream.clear();
+         sensor->stream.seekg(0);
+ 
+         std::stringstream ss;
+@@ -377,7 +383,7 @@ int GPU_fdinfo::get_gpu_load()
+     uint64_t now = os_time_get_nano();
+     uint64_t gpu_time_now = get_gpu_time();
+ 
+-    if (previous_time == 0) {
++    if (previous_time == 0 || gpu_time_now < previous_gpu_time || now <= previous_time) {
+         previous_gpu_time = gpu_time_now;
+         previous_time = now;
+ 
+@@ -534,6 +540,27 @@ void GPU_fdinfo::load_xe_i915_throttle_reasons(
+     }
+ }
+ 
++void GPU_fdinfo::find_msm_devfreq_dir()
++{
++    const std::string devfreq = "/sys/class/devfreq";
++    if (!fs::exists(devfreq))
++        return;
++
++    for (const auto& entry : fs::directory_iterator(devfreq)) {
++        auto name = entry.path().filename().string();
++        if (name.find("gpu") == std::string::npos)
++            continue;
++        auto clk_path = entry.path().string() + "/cur_freq";
++        if (!fs::exists(clk_path))
++            continue;
++        gpu_clock_stream.open(clk_path);
++        if (gpu_clock_stream.good()) {
++            SPDLOG_DEBUG("msm devfreq gpu clock: {}", clk_path);
++            return;
++        }
++    }
++}
++
+ int GPU_fdinfo::get_gpu_clock()
+ {
+     if (module == "panfrost" || module == "panthor")
+@@ -544,6 +571,7 @@ int GPU_fdinfo::get_gpu_clock()
+ 
+     std::string clock_str;
+ 
++    gpu_clock_stream.clear();
+     gpu_clock_stream.seekg(0);
+ 
+     std::getline(gpu_clock_stream, clock_str);
+@@ -551,6 +579,9 @@ int GPU_fdinfo::get_gpu_clock()
+     if (clock_str.empty())
+         return 0;
+ 
++    if (module == "msm_dpu")
++        return std::lround(std::stoull(clock_str) / 1'000'000.0);
++
+     return std::stoi(clock_str);
+ }
+ 
+@@ -712,6 +743,8 @@ void GPU_fdinfo::main_thread()
+         if (HUDElements.g_gamescopePid > 0 && HUDElements.g_gamescopePid != pid)
+         {
+             pid = HUDElements.g_gamescopePid;
++            previous_gpu_time = 0;
++            previous_time = 0;
+             find_fd();
+         }
+ #endif
+@@ -730,6 +763,8 @@ void GPU_fdinfo::main_thread()
+ 
+         metrics.load = get_gpu_load();
+         metrics.proc_vram_used = get_memory_used();
++        if (module == "msm_dpu")
++            metrics.sys_vram_used = metrics.proc_vram_used;
+ 
+         metrics.powerUsage = get_power_usage();
+         metrics.powerLimit = static_cast<float>(hwmon_sensors["power_limit"].val) / 1'000'000;
+diff --git a/src/gpu_fdinfo.h b/src/gpu_fdinfo.h
+index 97e62e5..6bbf2aa 100644
+--- a/src/gpu_fdinfo.h
++++ b/src/gpu_fdinfo.h
+@@ -94,6 +94,7 @@ private:
+     std::ifstream gpu_clock_stream;
+     void find_i915_gt_dir();
+     void find_xe_gt_dir();
++    void find_msm_devfreq_dir();
+     int get_gpu_clock();
+ 
+     uint64_t get_gpu_time_panfrost();
+@@ -144,8 +145,8 @@ public:
+             drm_engine_type = "drm-engine-gfx";
+             drm_memory_type = "drm-memory-vram";
+         } else if (module == "msm_dpu") {
+-            // msm driver does not report vram usage
+             drm_engine_type = "drm-engine-gpu";
++            drm_memory_type = "drm-resident-memory";
+         } else if (module == "msm_drm") {
+             init_kgsl();
+         } else if (module == "panfrost") {
+@@ -212,6 +213,8 @@ public:
+             find_i915_gt_dir();
+         else if (module == "xe")
+             find_xe_gt_dir();
++        else if (module == "msm_dpu")
++            find_msm_devfreq_dir();
+ 
+         thread = std::thread(&GPU_fdinfo::main_thread, this);
+         // "mangohud-gpufdinfo" wouldn't fit in the 15 byte limit
+diff --git a/src/hud_elements.cpp b/src/hud_elements.cpp
+index 8083591..de4069d 100644
+--- a/src/hud_elements.cpp
++++ b/src/hud_elements.cpp
+@@ -1259,7 +1259,7 @@ void HudElements::battery(){
+                     HUDElements.TextColored(HUDElements.colors.text, "W");
+                     ImGui::PopFont();
+                 }
+-                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time]) {
++                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_battery_time] && Battery_Stats.remaining_time > 0.0f) {
+                     float hours;
+                     float minutes;
+                     minutes = std::modf(Battery_Stats.remaining_time, &hours);
+diff --git a/src/overlay_params.cpp b/src/overlay_params.cpp
+index b10a0ce..f0923c6 100644
+--- a/src/overlay_params.cpp
++++ b/src/overlay_params.cpp
+@@ -1384,7 +1384,7 @@ void presets(int preset, struct overlay_params *params, bool inherit) {
+             gpus = std::make_unique<GPUS>(params);
+ 
+          for (auto gpu : gpus->available_gpus) {
+-            if (gpu->device_id == 0x1435 || gpu->device_id == 0x163f || gpu->device_id == 0x1681 || gpu->device_id == 0x15bf){
++            if (gpu->device_id == 0x1435 || gpu->device_id == 0x163f || gpu->device_id == 0x1681 || gpu->device_id == 0x15bf || gpu->driver == "msm_dpu"){
+                add_to_options(params, "gpu_fan", "0");
+                add_to_options(params, "gpu_junction_temp", "0");
+                add_to_options(params, "gpu_voltage", "0");

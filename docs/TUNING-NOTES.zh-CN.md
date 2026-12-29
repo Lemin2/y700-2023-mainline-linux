@@ -65,13 +65,13 @@ TU_DEBUG=flushall your-application
 3. 确认 `/sys/power/mem_sleep` 为 `s2idle`，执行挂起（如 `systemctl suspend` 或 `rtcwake -m freeze -s 120`）；
 4. 唤醒后再读一次 `soc_sleep_stats` / `subsystem_sleep_stats`，按前后计数差值计算驻留比例。
 
-在我的纯电池实测里，合入 `patches/kernel/0008` 与 `0010` 后，较长的 `s2idle` 驻留大约在 `AOSD/CXSD/DDR ~80–82%`、`APSS ~95–98%`（折算待机掉电约 `1.3%/h`；面板唤醒与亮屏响应在毫秒级）。如果 `CXSD` / `AOSD` 一直为 `0%`，优先查 USB 外设、充电线或未释放的媒体流。
+在我的纯电池实测里，合入 `patches/kernel/0008` 与 `0010` 并配合 `MemorySleepMode=s2idle`、UFS `spm_lvl=5`（`1d84000.ufshc`）以及关闭 `qcom-battmgr-{bat,wls}`、`remoteproc` 和 `mhi0` 误唤醒后（见 [MANUAL-INSTALL.zh-CN.md](MANUAL-INSTALL.zh-CN.md#34-几项建议顺手配好的系统参数)），较长的 `s2idle` 驻留大约在 `AOSD/CXSD/DDR ~80–82%`、`APSS ~95–98%`（折算待机掉电约 `1.3%/h`；面板唤醒与亮屏响应在毫秒级）。如果 `CXSD` / `AOSD` 一直为 `0%`，优先查 USB 外设、唤醒规则或未释放的媒体流。
 
 ---
 
-## 5. WCN6855（`ath11k_pci`）PCIe AER 告警处理
+## 5. WCN6855（`ath11k_pci` 与蓝牙）避坑
 
-我的 WCN6855 在开启激进 PCIe L1 子状态时会反复在 `dmesg` 打 AER Correctable 告警。在 `/etc/udev/rules.d/99-y700-ath11k-aspm.rules` 写入下面这条规则关闭 `L1.1`/`L1.2`（保留常规 L1 给 `s2idle`）：
+- **PCIe AER 告警**：WCN6855 在开启激进 PCIe L1 子状态时会反复在 `dmesg` 打 AER Correctable 告警。在 `/etc/udev/rules.d/99-y700-ath11k-aspm.rules` 写入下面这条规则关闭 `L1.1`/`L1.2`（保留常规 L1 给 `s2idle`）：
 
 ```udev
 ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0x1103", \
@@ -81,13 +81,17 @@ ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0
 
 生效后我这边 `dmesg` 不再刷 AER Correctable，改完建议顺手复测一次无线吞吐和 `s2idle` 驻留。
 
+- **Wi-Fi 固件配对与多批次 `board-2.bin`**：需将上游 `linux-firmware` 的 `ath11k/WCN6855/hw2.0/nfa765/{amss.bin,m3.bin}` 与 `regdb.bin` 放进 `hw2.1/`，搭配由本机 `bdwlang.elf` 打包且同时覆盖 `qmi-chip-id=18` 与 `qmi-chip-id=2` 批次的 `board-2.bin`。不要混用安卓 `cnss2` 的 `amss.bin`（MHI `-110`）或 LITE 版 `hw2.0/{amss,m3}.bin`（会触发 `MHI_CB_EE_RDDM`）。
+- **蓝牙 `HCI_UNCONFIGURED`**：WCN6855 开机默认带占位地址 `00:00:00:00:5A:AD`（`btmgmt info` 报 `Invalid Index`），需通过 `btmgmt --index 0 config` 检测就绪，并在 `bluetooth.service` 启动前用 `btmgmt --index 0 public-addr` 写入唯一地址后上电。
+
 ---
 
-## 6. Steam 与 `FEX-Emu` 通用说明
+## 6. Steam、`FEX-Emu` 与 MangoHud 通用说明
 
-这里只记录思路，我整机里的 Steam / FEX 预配置和放大字号 HUD 不在本仓库里：
+这里只记录思路，我整机里的 Steam / FEX 预配置和放大字号 HUD 预设不在本仓库里：
 
 - 在 ARM64 Linux 下通过 `FEX-Emu` 跑 Steam（`SteamLinuxRuntime_4` + Proton）时，需要启用 **Vulkan Thunking** 把 Vulkan 调用直接转发给宿主机原生 ARM64 Mesa Turnip，避免在 x86 层再做图形转译；
+- 若需要 MangoHud（`v0.8.4`）正常显示 SM8475 硬件遥测，可合入 `patches/userspace/0007-mangohud-sm8475-adreno-battery-hwmon.patch`，补齐 `msm_dpu` fdinfo 负载/显存、devfreq GPU 频率、温区 hwmon 与 `qcom-battmgr-bat` 电池读数；
 - 长时间玩游戏时可以配合 `qcom_battmgr` 的硬件旁路（`inhibit-charge`）把电池电流压到 `0 mA`，减少电池发热导致的降频（我这边室温约 24 °C、旁路开启跑满载时电池约 28 °C）。实测游戏帧率见 [BENCHMARKS.md](BENCHMARKS.md)。
 
 ---

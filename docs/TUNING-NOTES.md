@@ -65,13 +65,13 @@ Note that turning the screen off is not the same as entering `s2idle` suspend. T
 3. Confirm `/sys/power/mem_sleep` selects `s2idle`, then suspend (e.g., `systemctl suspend` or `rtcwake -m freeze -s 120`).
 4. Read `soc_sleep_stats` / `subsystem_sleep_stats` again after waking and compute residency from the deltas.
 
-On battery with `patches/kernel/0008` and `0010`, longer `s2idle` windows typically land around `~80–82%` `AOSD`/`CXSD`/`DDR` and `~95–98%` `APSS` (~`1.3%/h` standby drain). If `CXSD`/`AOSD` stay at `0%`, check for attached USB devices or active media/wake locks first.
+On battery with `patches/kernel/0008` and `0010`—plus `MemorySleepMode=s2idle`, UFS `spm_lvl=5` (`1d84000.ufshc`), and spurious wakeup suppression on `qcom-battmgr-{bat,wls}`, `remoteproc`, and `mhi0` (see [MANUAL-INSTALL.md](MANUAL-INSTALL.md#34-recommended-runtime-config))—longer `s2idle` windows typically land around `~80–82%` `AOSD`/`CXSD`/`DDR` and `~95–98%` `APSS` (~`1.3%/h` standby drain). If `CXSD`/`AOSD` stay at `0%`, check for attached USB devices, wakeup rules, or active media/wake locks first.
 
 ---
 
-## 5. Silencing WCN6855 (`ath11k_pci`) PCIe AER Warnings
+## 5. WCN6855 (`ath11k_pci` & Bluetooth) Notes
 
-My WCN6855 Wi-Fi card emits periodic PCIe AER Correctable warnings under aggressive L1 substates. Adding `/etc/udev/rules.d/99-y700-ath11k-aspm.rules` disables `L1.1`/`L1.2` while keeping standard L1 active for `s2idle`:
+- **PCIe AER warnings**: WCN6855 emits periodic PCIe AER Correctable warnings under aggressive L1 substates. Adding `/etc/udev/rules.d/99-y700-ath11k-aspm.rules` disables `L1.1`/`L1.2` while keeping standard L1 active for `s2idle`:
 
 ```udev
 ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0x1103", \
@@ -81,13 +81,17 @@ ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0
 
 After applying it, AER Correctable warnings stopped in `dmesg`. Recheck Wi-Fi throughput and `s2idle` residency after changing PCIe link settings.
 
+- **Wi-Fi firmware pairing & multi-batch `board-2.bin`**: pair upstream `linux-firmware` `ath11k/WCN6855/hw2.0/nfa765/{amss.bin,m3.bin}` + `regdb.bin` (copied to `hw2.1/`) with a `board-2.bin` built from your tablet's own `bdwlang.elf` covering both `qmi-chip-id=18` and `qmi-chip-id=2` batches. Using Android `cnss2` `amss.bin` fails MHI power-up (`-110`), and generic LITE `hw2.0/{amss,m3}.bin` hits `MHI_CB_EE_RDDM` with TB320FC's BDF.
+- **Bluetooth `HCI_UNCONFIGURED`**: WCN6855 boots with placeholder BD_ADDR `00:00:00:00:5A:AD` (`btmgmt info` returns `Invalid Index`). Check readiness with `btmgmt --index 0 config` and set a unique public BD_ADDR via `btmgmt --index 0 public-addr` before `bluetooth.service` starts.
+
 ---
 
-## 6. Steam & `FEX-Emu` General Notes
+## 6. Steam, `FEX-Emu` & MangoHud General Notes
 
-General approach only—my pre-tuned Steam/FEX setup and custom HUD are not part of this repository:
+General approach only—my pre-tuned Steam/FEX setup and custom HUD presets are not part of this repository:
 
 - When running Steam (`SteamLinuxRuntime_4` + Proton) under `FEX-Emu` on ARM64, enable **Vulkan Thunking** so Vulkan calls forward straight to host ARM64 Mesa Turnip rather than translating an x86 graphics stack.
+- For hardware telemetry overlays in MangoHud (`v0.8.4`), apply `patches/userspace/0007-mangohud-sm8475-adreno-battery-hwmon.patch` so `msm_dpu` fdinfo GPU load/VRAM, devfreq GPU clock, SM8475 thermal hwmon zones, and `qcom-battmgr-bat` battery stats work cleanly.
 - Pair long gaming sessions with `qcom_battmgr` hardware bypass (`inhibit-charge`, `0 mA` battery current) to keep battery heat down (~28 °C under sustained load at ~24 °C ambient on my unit). See [BENCHMARKS.md](BENCHMARKS.md) for measured numbers.
 
 ---

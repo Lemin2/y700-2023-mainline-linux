@@ -54,17 +54,20 @@ cd y700-2023-mainline-linux
 
 | Linux 根文件系统目标路径（`/lib/firmware/...`） | 用途 | 原厂常见来源 |
 |---|---|---|
-| `qcom/sm8475/lenovo/tb320fc/a730_zap.mdt`（及 `.b*`） | Adreno 730 GPU ZAP 固件 | `/vendor/firmware_mnt/image/a730_zap.*` |
+| `qcom/sm8475/lenovo/tb320fc/a730_zap.mdt`（及 `.b*`）<br>`qcom/a730_sqe.fw`、`qcom/gmu_gen70000.bin` | Adreno 730 GPU ZAP、SQE 与 GMU 固件 | `/vendor/firmware_mnt/image/a730_zap.*` + `/vendor/firmware/{a730_sqe.fw,gmu_gen70000.bin}` |
 | `qcom/sm8475/lenovo/tb320fc/vpu20_4v.mbn` | Iris VPU20 视频编解码固件 | `/vendor/firmware/vpu20_4v.mbn` |
-| `qcom/sm8475/lenovo/tb320fc/adsp.mdt`（及 `.b*`、`adsp*.jsn`） | 音频 / 充电 GLINK DSP | `/vendor/firmware_mnt/image/adsp*` |
+| `qcom/sm8475/lenovo/tb320fc/adsp.mdt`（及 `.b*`、`adsp*.jsn`、`battmgr.jsn`） | 音频 / 充电 GLINK DSP | `/vendor/firmware_mnt/image/adsp*`、`battmgr*` |
 | `qcom/sm8475/lenovo/tb320fc/cdsp.mdt`（及 `.b*`、`cdsp*.jsn`） | 计算 DSP（FastRPC） | `/vendor/firmware_mnt/image/cdsp*` |
 | `qcom/sm8475/lenovo/tb320fc/slpi.mdt`（及 `.b*`、`slpi*.jsn`） | 传感器协处理器（IMU / 光感 / 霍尔） | `/vendor/firmware_mnt/image/slpi*` |
-| `novatek/lenovo-tb320fc.bin` | NT36523N 触控与手写笔固件 | `/vendor/firmware/novatek_ts_fw.bin`（重命名） |
+| `novatek/lenovo-tb320fc.bin` | NT36523N 触控与手写笔固件 | `/vendor/firmware/novatek_ts_fw.bin`（重命名或软链） |
 | `cirrus/cs35l45-dsp1-spk-prot-spk1-cs35l45.{wmfw,bin}`<br>`cirrus/cs35l45-dsp1-spk-prot-spk2-cs35l45.{wmfw,bin}` | 双 CS35L45A 功放固件 | `/vendor/firmware/cs35l45*` + 本机 `persist` 校准 |
-| `ath11k/WCN6855/hw2.1/` | Wi-Fi 6E 固件与 `board-2.bin` | 上游 `linux-firmware` + 本机 `bdwlan*` / `board-2.bin` |
-| `qca/` | 蓝牙 5.3 固件（`hpbtfw*.tlv`、`hpnv*.b*`） | 上游 `linux-firmware` + 本机 NV 文件 |
+| `ath11k/WCN6855/hw2.1/` | Wi-Fi 6E 固件（`amss.bin`、`m3.bin`、`regdb.bin`、`board-2.bin`） | 上游 `linux-firmware` NFA765_IOE + 本机 `bdwlang.elf`（见下方说明） |
+| `qca/` | 蓝牙 5.3 固件（`hpbtfw21.tlv`、`hpnv21g.bin`） | 原厂 `bluetooth` 分区（`image/`），并建 `wcnhpbtfw21.tlv`、`wcnhpnv21g.bin` 软链 |
 
-双 AW86927 线性马达的 8V SRAM 波形已由内核补丁 `0004` 直接驱动，基础震动不需要单独提波形 `.bin`。
+第 2 步补充要点：
+- **WCN6855 Wi-Fi 6E 固件配对**：将上游 `linux-firmware` 中的 **`ath11k/WCN6855/hw2.0/nfa765/{amss.bin,m3.bin}`** 与 `hw2.0/regdb.bin` 解压放到 `ath11k/WCN6855/hw2.1/`。**不要**拷贝安卓 `cnss2` 的 `qca6490/amss.bin`（会导致主线 `ath11k_pci` MHI 上电 `-110` 超时），也不要用 LITE 版 `hw2.0/{amss,m3}.bin`（配合 TB320FC BDF 会触发 `MHI_CB_EE_RDDM` 崩溃）。把本机 `modem/image/qca6490/bdwlang.elf`（或 `bdwlan.elf`）封装为 `ath11k/WCN6855/hw2.1/board-2.bin`（同时包含 **`qmi-chip-id=18`** 与 **`qmi-chip-id=2`** 条目以兼容不同硬件批次），并保留一份原始 `board.bin` 作为回退。
+- **Hexagon FastRPC / SLPI 传感器数据**：把 `dsp` 分区内容、`/vendor/etc/acdbdata`、`/vendor/etc/sensors`（确保 `sns_reg.conf` 存在）以及 `persist/sensors/registry` 复制到 `/var/lib/hexagonrpc/{dsp,acdb,sensors,sensors/state}`（`sensors/registry -> state`、`socinfo -> /sys/devices/soc0`，`sensors/state` 属主设为 `fastrpc:fastrpc`）。
+- 双 AW86927 线性马达的 8V SRAM 波形已由内核补丁 `0004` 直接驱动，基础震动不需要单独提波形 `.bin`。
 
 ---
 
@@ -104,9 +107,9 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
    ```
    确认 UFS 和 `ext4` 驱动已内建或打入 initramfs（使用本仓库 `configs/y700-asphalt.defconfig` 时 `ufs-qcom` 和 `ext4` 默认已内建 `=y`）。
 
-### 3.3 按需编译 6 个上游用户态补丁（对应 5 个项目）
+### 3.3 按需编译 7 个上游用户态补丁（对应 6 个项目）
 
-不打这些补丁系统也能正常开机，但对应的 4 项外设体验会受限。需要哪项就拉对应上游源码打补丁编译（明细见 [patches/userspace/README.md](../patches/userspace/README.md)）：
+不打这些补丁系统也能正常开机，但对应的外设或监控体验会受限。需要哪项就拉对应上游源码打补丁编译（明细见 [patches/userspace/README.md](../patches/userspace/README.md)）：
 
 | 补丁 | 上游项目 | 作用 |
 |---|---|---|
@@ -116,6 +119,7 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
 | `0004` | Linaro `audioreach-topology` | USB-C DisplayPort 硬件音频拓扑（需配合本机 ALSA UCM2 配置，本仓未打包 UCM2） |
 | `0005` | `libcamera` 0.7.0 | 三摄传感器参数与 GPU SoftISP 调色 |
 | `0006` | `qcom-va-driver`（`libva-v4l2`） | 浏览器 4K60 / 8K30 VA-API 一致性大核拷贝与码流快路径 |
+| `0007` | MangoHud `v0.8.4` | Adreno `msm_dpu` fdinfo/devfreq 监控、SM8475 温度 hwmon 与 `qcom-battmgr-bat` 电池读数 |
 
 ### 3.4 几项建议顺手配好的系统参数
 
@@ -125,6 +129,27 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
     ATTR{link/l1_1_aspm}="0", ATTR{link/l1_2_aspm}="0", \
     ATTR{link/l1_1_pcipm}="0", ATTR{link/l1_2_pcipm}="0"
   ```
+- **单机 Wi-Fi MAC 与蓝牙 `HCI_UNCONFIGURED`（`00:00:00:00:5A:AD`）**：
+  - 联想 ABL 会通过 `/proc/cmdline` 传入本机出厂 Wi-Fi MAC（`qca_cld3_qca6490.wifiaddr=<MAC>`），开机后可写入 `ath11k_pci` 网卡（`ip link set dev <iface> address <MAC>`）。
+  - WCN6855 蓝牙开机默认处于 `HCI_UNCONFIGURED` 状态（占位地址 `00:00:00:00:5A:AD`），此时 `btmgmt --index 0 info` 会返回 `Invalid Index`。需先通过 `/sys/class/bluetooth/hci0` 与 `btmgmt --index 0 config` 判定就绪，再在 `bluetooth.service` 启动前写入本机唯一的公有 BD_ADDR（如出厂 Wi-Fi MAC `+ 1` 或由 `/etc/machine-id` 派生）并上电：
+    ```bash
+    btmgmt --index 0 power off
+    btmgmt --index 0 public-addr <UNIQUE_BD_ADDR>
+    btmgmt --index 0 power on
+    ```
+- **PipeWire / `libcamera` GPU SoftISP DMA-BUF 权限**（`/etc/udev/rules.d/60-y700-dmabuf.rules`）：非 root 摄像头管线配合补丁 `0005` 需要分配 DMA-BUF：
+  ```udev
+  KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"
+  SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
+  ```
+- **SLPI 传感器与重力轴矩阵**（`/etc/udev/rules.d/81-y700-sensors.rules`）：把 `iio-sensor-proxy` 绑定到 `fastrpc-sdsp` 并修正 Android 到 Linux 的轴向（设备树中的 90° 面板旋转已由 GNOME Mutter 自动处理）：
+  ```udev
+  SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel ssc-light ssc-compass ssc-proximity", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd.service iio-sensor-proxy.service"
+  SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
+  ```
+  冷启动若遇到 SLPI 早于 `hexagonrpcd` 挂载 `/dev/fastrpc-sdsp` 导致 `ssccli` 缺少加速度/光感读数，可停止 `iio-sensor-proxy` 与 `hexagonrpcd`，对 `slpi` remoteproc 执行一次 `stop` → `start` 后重新拉起两个服务。
+- **双 AW86927 线性马达 udev 权限**（`/etc/udev/rules.d/65-y700-haptics.rules`）：配合内核补丁 `0004` 建立左右马达软链，并将 `play_wave`、`rtp_fw`、`rtp_raw`、`gain` sysfs 节点开放给 `input` 组。
+- **深度休眠（`s2idle`）与 UFS 休眠电源等级**：在 `/etc/systemd/sleep.conf.d/10-y700-s2idle.conf` 设置 `MemorySleepMode=s2idle`，给 `1d84000.ufshc` 配置 `ATTR{spm_lvl}="5"`，并关闭 `qcom-battmgr-bat`、`qcom-battmgr-wls`、`2400000.remoteproc`、`3000000.remoteproc`、`32300000.remoteproc` 与 `mhi0` 的误唤醒，才能在电池下稳定进入 AOP 深睡。
 - **Adreno 730 与 `TU_DEBUG=flushall`**：在 Linux `7.3.11` + `patches/kernel/0009` + Mesa `26.2.4` 下，我这边已经去掉了全局 `TU_DEBUG=flushall`。如果用较旧版本 Mesa 遇到 GTK4 残影，再按单应用临时加环境变量即可。
 - **硬件 RTC**：启用 `systemd-timesyncd`，首次联网校时后会把 4 字节偏移写入 `pmk8350_sdam_2@0x74`，后续断网冷重启可直接恢复时间。
 

@@ -6,7 +6,7 @@
 [![SoC](https://img.shields.io/badge/SoC-SM8475%20%2F%20asphalt-6e56cf.svg)](arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts)
 [![License](https://img.shields.io/badge/License-GPL--2.0-orange.svg)](LICENSE)
 
-面向**联想拯救者 Y700 二代（2023 款，`TB320FC` / `asphalt` / 骁龙 8+ Gen 1 `SM8475`）**的官方主线 **Linux 7.3.11** 移植仓库，包含完整设备树、10 组按子系统拆分的内核补丁、实机验证的 `defconfig`，以及 6 个需要修改上游源码的用户态补丁。
+面向**联想拯救者 Y700 二代（2023 款，`TB320FC` / `asphalt` / 骁龙 8+ Gen 1 `SM8475`）**的官方主线 **Linux 7.3.11** 移植仓库，包含完整设备树、10 组按子系统拆分的内核补丁、实机验证的 `defconfig`，以及 7 个需要修改上游源码的用户态补丁。
 
 在消费级高通平板上做主线 Linux，真正的分水岭不在“点亮屏幕”，而在把显示时序、存储与 GPU 频点、TrustZone 安全域下的视频编解码、AOP 深度休眠和双口供电逻辑全部拉齐到可长期日用的状态。我平时在这台平板上以 ARM64 Ubuntu 26.04.1 LTS（GNOME 50 Wayland）作为主力环境，这个仓库沉淀的正是其中的**内核与硬件驱动底座**——配合从本机提取的闭源固件、标准根文件系统与匹配的 Header v4 启动镜像，**基于本仓即可从源码构建并正常启动原生 Linux 桌面**。
 
@@ -25,19 +25,19 @@
 | 基于官方 Linux 7.3.11 的 10 组内核补丁 | [patches/kernel/](patches/kernel/)（顺序见 [series](patches/kernel/series)） |
 | Y700 二代完整设备树参考 | [sm8475-lenovo-asphalt.dts](arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts) |
 | 实机在用的内核配置 | [configs/y700-asphalt.defconfig](configs/y700-asphalt.defconfig)（增量参考见 `y700-asphalt.fragment`） |
-| 6 个上游用户态补丁（对应 5 个项目） | [patches/userspace/](patches/userspace/) |
+| 7 个上游用户态补丁（对应 6 个项目） | [patches/userspace/](patches/userspace/) |
 | 下载源码、打补丁和交叉编译脚本 | [scripts/](scripts/) |
 | 安装步骤、排查记录和调优笔记 | [docs/](docs/) |
 
 内核源码由构建脚本直接从 kernel.org 拉取并校验 SHA-256，不需要另找厂商内核。构建时用的是补丁打进内核树里的 DTS，根目录下的独立 `.dts` 文件用于直接查阅，修改它不会自动同步到已解压的内核源码树。
 
-`patches/userspace/` 里的 6 个补丁分别对应 PipeWire、`iio-sensor-proxy`（2 个）、AudioReach DP 音频拓扑、libcamera 0.7.0 和 `qcom-va-driver`（`libva-v4l2`），需要自己拉对应上游源码编译，内核构建脚本不会处理它们。
+`patches/userspace/` 里的 7 个补丁分别对应 PipeWire、`iio-sensor-proxy`（2 个）、AudioReach DP 音频拓扑、libcamera 0.7.0、`qcom-va-driver`（`libva-v4l2`）和 MangoHud `v0.8.4`，需要自己拉对应上游源码编译，内核构建脚本不会处理它们。
 
 ## 内核与驱动支持范围
 
 按 [手工安装与启动指南](docs/MANUAL-INSTALL.zh-CN.md) 完成内核编译、本机固件提取与三镜像打包后，设备可正常启动进入 Ubuntu Wayland，核心硬件在驱动层均已跑通。
 
-下表仅列出本仓库内核补丁与 6 个上游用户态补丁所覆盖的能力（基于 Linux 7.3.11 + Ubuntu 26.04.1 + Mesa 26.2.4 实测）。完整子系统状态与测试数据见 [docs/HARDWARE-STATUS.md](docs/HARDWARE-STATUS.md) 和 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
+下表仅列出本仓库内核补丁与 7 个上游用户态补丁所覆盖的能力（基于 Linux 7.3.11 + Ubuntu 26.04.1 + Mesa 26.2.4 实测）。完整子系统状态与测试数据见 [docs/HARDWARE-STATUS.md](docs/HARDWARE-STATUS.md) 和 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
 
 | 硬件 | 状态 | 说明 |
 |---|---|---|
@@ -127,7 +127,7 @@ out/
 - [桌面、影音与游戏调优笔记](docs/TUNING-NOTES.zh-CN.md) — mpv、浏览器 VA-API、Turnip、休眠和 Wi-Fi 排障
 - [VPU20 硬件编码与 PMK8350 RTC](docs/VPU20-HW-ENCODE-AND-SDAM-RTC.zh-CN.md) — 为什么硬编首帧会复位，以及为什么 `rtc-offset@bc` 会报 `-ERANGE`
 - [短边 USB-C 与小鸡 G8 逆向记录](docs/SHORT-EDGE-USB-AND-G8-FIX.zh-CN.md) — `GPIO 88`、ADSP 日志、SC2150 固件分析与 `GPIO 28/29` 接管思路
-- [用户态补丁说明](patches/userspace/README.md) — 6 个补丁对应的上游项目与许可
+- [用户态补丁说明](patches/userspace/README.md) — 7 个补丁对应的上游项目与许可
 
 ## 实机截图
 

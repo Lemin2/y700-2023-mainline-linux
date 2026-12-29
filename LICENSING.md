@@ -11,12 +11,13 @@ All source files, patches, configs, and scripts in this repository are distribut
 | `arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts` | `GPL-2.0-only` | Linux kernel device tree (see [LICENSE](LICENSE)) |
 | `patches/kernel/*` | `GPL-2.0` (plus per-file SPDX dual licenses where marked) | 10 subsystem kernel patches against vanilla Linux 7.3.11 |
 | `configs/y700-asphalt.defconfig`, `configs/y700-asphalt.fragment` | `GPL-2.0` | Kernel defconfig and Kconfig fragment |
-| `scripts/apply-patches.sh`, `scripts/build-kernel.sh` | `GPL-2.0` | Patch helper and cross-build script |
+| `scripts/apply-patches.sh`, `scripts/build-kernel.sh`, `scripts/check-patches.sh` | `GPL-2.0` | Patch helper, hygiene check, and cross-build scripts |
 | `patches/userspace/0001-pipewire-*` | `MIT` | Upstream PipeWire license |
 | `patches/userspace/0002-*`, `0003-*` | `GPL-3.0` | Upstream `iio-sensor-proxy` license |
 | `patches/userspace/0004-audioreach-*` | `BSD-3-Clause` | Upstream Linaro `audioreach-topology` license |
 | `patches/userspace/0005-libcamera-*` | `LGPL-2.1-or-later` | Upstream `libcamera` license |
 | `patches/userspace/0006-libva-v4l2-*` | `MIT` | Upstream `qcom-va-driver` (`libva-v4l2`) license |
+| `patches/userspace/0007-mangohud-*` | `MIT` | Upstream MangoHud license |
 
 ## 2. Proprietary Vendor Firmware & Per-Device Calibration
 

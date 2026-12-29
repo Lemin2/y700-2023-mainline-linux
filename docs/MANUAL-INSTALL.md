@@ -54,17 +54,20 @@ No Qualcomm or Lenovo firmware blobs are distributed here. Copy them locally fro
 
 | Target Path in Linux Rootfs (`/lib/firmware/...`) | Purpose | Typical Stock Source |
 |---|---|---|
-| `qcom/sm8475/lenovo/tb320fc/a730_zap.mdt` (+ `.b*`) | Adreno 730 GPU ZAP firmware | `/vendor/firmware_mnt/image/a730_zap.*` |
+| `qcom/sm8475/lenovo/tb320fc/a730_zap.mdt` (+ `.b*`)<br>`qcom/a730_sqe.fw`, `qcom/gmu_gen70000.bin` | Adreno 730 GPU ZAP, SQE & GMU firmware | `/vendor/firmware_mnt/image/a730_zap.*` + `/vendor/firmware/{a730_sqe.fw,gmu_gen70000.bin}` |
 | `qcom/sm8475/lenovo/tb320fc/vpu20_4v.mbn` | Iris VPU20 video encode & decode firmware | `/vendor/firmware/vpu20_4v.mbn` |
-| `qcom/sm8475/lenovo/tb320fc/adsp.mdt` (+ `.b*`, `adsp*.jsn`) | Audio / charging GLINK DSP | `/vendor/firmware_mnt/image/adsp*` |
+| `qcom/sm8475/lenovo/tb320fc/adsp.mdt` (+ `.b*`, `adsp*.jsn`, `battmgr.jsn`) | Audio / charging GLINK DSP | `/vendor/firmware_mnt/image/adsp*`, `battmgr*` |
 | `qcom/sm8475/lenovo/tb320fc/cdsp.mdt` (+ `.b*`, `cdsp*.jsn`) | Compute DSP (FastRPC) | `/vendor/firmware_mnt/image/cdsp*` |
 | `qcom/sm8475/lenovo/tb320fc/slpi.mdt` (+ `.b*`, `slpi*.jsn`) | Sensor Low Power Island (IMU, ALS, Hall) | `/vendor/firmware_mnt/image/slpi*` |
-| `novatek/lenovo-tb320fc.bin` | NT36523N touch & stylus firmware | `/vendor/firmware/novatek_ts_fw.bin` (rename) |
+| `novatek/lenovo-tb320fc.bin` | NT36523N touch & stylus firmware | `/vendor/firmware/novatek_ts_fw.bin` (rename or symlink) |
 | `cirrus/cs35l45-dsp1-spk-prot-spk1-cs35l45.{wmfw,bin}`<br>`cirrus/cs35l45-dsp1-spk-prot-spk2-cs35l45.{wmfw,bin}` | Dual CS35L45A amp firmware | `/vendor/firmware/cs35l45*` + per-unit `persist` cal |
-| `ath11k/WCN6855/hw2.1/` | Wi-Fi 6E firmware & `board-2.bin` | Upstream `linux-firmware` + stock `bdwlan*` / `board-2.bin` |
-| `qca/` | Bluetooth 5.3 firmware (`hpbtfw*.tlv`, `hpnv*.b*`) | Upstream `linux-firmware` + stock NV file |
+| `ath11k/WCN6855/hw2.1/` | Wi-Fi 6E firmware (`amss.bin`, `m3.bin`, `regdb.bin`, `board-2.bin`) | Upstream `linux-firmware` NFA765_IOE + local `bdwlang.elf` (see note below) |
+| `qca/` | Bluetooth 5.3 firmware (`hpbtfw21.tlv`, `hpnv21g.bin`) | Stock `bluetooth` partition (`image/`); also symlink `wcnhpbtfw21.tlv` and `wcnhpnv21g.bin` |
 
-Basic dual AW86927 8V SRAM waveforms are driven directly by patch `0004`; no external waveform `.bin` is required.
+Additional notes for Step 2:
+- **WCN6855 Wi-Fi 6E firmware pairing**: place upstream `linux-firmware` **`ath11k/WCN6855/hw2.0/nfa765/{amss.bin,m3.bin}`** and `hw2.0/regdb.bin` into `ath11k/WCN6855/hw2.1/`. Do **not** copy Android `cnss2` `qca6490/amss.bin` (hits MHI power-up `-110`) or generic LITE `hw2.0/{amss,m3}.bin` (crashes with `MHI_CB_EE_RDDM` when paired with TB320FC's BDF). Wrap your tablet's own `modem/image/qca6490/bdwlang.elf` (or `bdwlan.elf`) into `ath11k/WCN6855/hw2.1/board-2.bin` with `QCA-ATH11K-BOARD` entries matching both **`qmi-chip-id=18`** and **`qmi-chip-id=2`** (different TB320FC hardware batches), and keep a copy as raw `board.bin` fallback.
+- **Hexagon FastRPC / SLPI sensor data**: copy the `dsp` partition contents, `/vendor/etc/acdbdata`, `/vendor/etc/sensors` (ensure `sns_reg.conf` exists alongside `sns_reg_config`), and `persist/sensors/registry` into `/var/lib/hexagonrpc/{dsp,acdb,sensors,sensors/state}` (with `sensors/registry -> state`, `socinfo -> /sys/devices/soc0`, and `sensors/state` writable by `fastrpc:fastrpc`).
+- Basic dual AW86927 8V SRAM waveforms are driven directly by patch `0004`; no external waveform `.bin` is required.
 
 ---
 
@@ -104,7 +107,7 @@ Bind-mount `/dev`, `/proc`, `/sys` and chroot (or use `systemd-nspawn`):
    ```
    With `configs/y700-asphalt.defconfig`, `ufs-qcom` and `ext4` are already built-in (`=y`).
 
-### 3.3 Build the 6 Upstream Userspace Patches (5 Projects)
+### 3.3 Build the 7 Upstream Userspace Patches (6 Projects)
 
 The system boots without these patches, though the corresponding features below will be missing or degraded. Fetch and build whichever ones you need (see [patches/userspace/README.md](../patches/userspace/README.md)):
 
@@ -116,6 +119,7 @@ The system boots without these patches, though the corresponding features below 
 | `0004` | Linaro `audioreach-topology` | USB-C DisplayPort audio topology (requires matching ALSA UCM2, not bundled here) |
 | `0005` | `libcamera` 0.7.0 | Triple-sensor support and GPU SoftISP AWB/CCM/AGC tuning |
 | `0006` | `qcom-va-driver` (`libva-v4l2`) | Coherent big-core surface copy and bitstream fast-path for 4K60/8K30 browser VA-API |
+| `0007` | MangoHud `v0.8.4` | Adreno `msm_dpu` fdinfo/devfreq telemetry, SM8475 thermal hwmon, and `qcom-battmgr-bat` battery stats |
 
 ### 3.4 Recommended Runtime Config
 
@@ -125,6 +129,27 @@ The system boots without these patches, though the corresponding features below 
     ATTR{link/l1_1_aspm}="0", ATTR{link/l1_2_aspm}="0", \
     ATTR{link/l1_1_pcipm}="0", ATTR{link/l1_2_pcipm}="0"
   ```
+- **Per-unit Wi-Fi MAC & Bluetooth `HCI_UNCONFIGURED` (`00:00:00:00:5A:AD`)**:
+  - Lenovo ABL passes this unit's factory Wi-Fi MAC on `/proc/cmdline` as `qca_cld3_qca6490.wifiaddr=<MAC>`. Apply it to the `ath11k_pci` network interface at boot (`ip link set dev <iface> address <MAC>`).
+  - WCN6855 Bluetooth boots in `HCI_UNCONFIGURED` state with placeholder address `00:00:00:00:5A:AD`, where `btmgmt --index 0 info` returns `Invalid Index`. Wait for `/sys/class/bluetooth/hci0` and readiness via `btmgmt --index 0 config`, then provision a unique public address (e.g. factory Wi-Fi MAC `+ 1`, or hashed from `/etc/machine-id`) before `bluetooth.service` starts:
+    ```bash
+    btmgmt --index 0 power off
+    btmgmt --index 0 public-addr <UNIQUE_BD_ADDR>
+    btmgmt --index 0 power on
+    ```
+- **DMA-BUF permissions for PipeWire / `libcamera` GPU SoftISP** (`/etc/udev/rules.d/60-y700-dmabuf.rules`): required so non-root camera pipelines using patch `0005` can allocate DMA-BUF buffers:
+  ```udev
+  KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"
+  SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
+  ```
+- **SLPI sensors & mount matrix** (`/etc/udev/rules.d/81-y700-sensors.rules`): binds `iio-sensor-proxy` to `fastrpc-sdsp` with the proper Android-to-Linux axis inversion (GNOME Mutter already applies the 90° panel rotation from DT):
+  ```udev
+  SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel ssc-light ssc-compass ssc-proximity", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd.service iio-sensor-proxy.service"
+  SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
+  ```
+  If a cold boot hits a race where SLPI initializes before `hexagonrpcd` attaches to `/dev/fastrpc-sdsp` (missing accelerometer/light output in `ssccli`), stop `iio-sensor-proxy` and `hexagonrpcd`, cycle the `slpi` remoteproc (`stop` → `start`), and restart `hexagonrpcd` and `iio-sensor-proxy`.
+- **Dual AW86927 haptics sysfs access** (`/etc/udev/rules.d/65-y700-haptics.rules`): pairs with kernel patch `0004` to create stable left/right symlinks and grant `input` group access to `play_wave`, `rtp_fw`, `rtp_raw`, and `gain`.
+- **Deep sleep (`s2idle`) & UFS power level**: set `MemorySleepMode=s2idle` in `/etc/systemd/sleep.conf.d/10-y700-s2idle.conf`, enable UFS suspend power-down (`ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", ATTR{spm_lvl}="5"`), and disable spurious wakeups (`qcom-battmgr-bat`, `qcom-battmgr-wls`, `2400000.remoteproc`, `3000000.remoteproc`, `32300000.remoteproc`, `mhi0`) so `s2idle` reaches AOP deep sleep.
 - **Adreno 730 & `TU_DEBUG=flushall`**: on Linux `7.3.11` + `patches/kernel/0009` + Mesa `26.2.4`, I no longer set global `TU_DEBUG=flushall`. If an older Mesa build shows GTK4 text glitches, apply it per-process first.
 - **Writable RTC**: keep `systemd-timesyncd` enabled; once synced over the network, the 4-byte offset persists in `pmk8350_sdam_2@0x74` across offline cold reboots.
 

@@ -11,12 +11,13 @@
 | `arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts` | `GPL-2.0-only` | Y700 二代 Linux 设备树（见 [LICENSE](LICENSE)） |
 | `patches/kernel/*` | `GPL-2.0`（及各文件 SPDX 标注的双许可） | 基于官方 Linux 7.3.11 的 10 组内核子系统补丁 |
 | `configs/y700-asphalt.defconfig`、`configs/y700-asphalt.fragment` | `GPL-2.0` | 内核配置文件与特性参考 |
-| `scripts/apply-patches.sh`、`scripts/build-kernel.sh` | `GPL-2.0` | 补丁合入与交叉编译脚本 |
+| `scripts/apply-patches.sh`、`scripts/build-kernel.sh`、`scripts/check-patches.sh` | `GPL-2.0` | 补丁合入、规范校验与交叉编译脚本 |
 | `patches/userspace/0001-pipewire-*` | `MIT` | 遵循上游 PipeWire 协议 |
 | `patches/userspace/0002-*`、`0003-*` | `GPL-3.0` | 遵循上游 `iio-sensor-proxy` 协议 |
 | `patches/userspace/0004-audioreach-*` | `BSD-3-Clause` | 遵循上游 Linaro `audioreach-topology` 协议 |
 | `patches/userspace/0005-libcamera-*` | `LGPL-2.1-or-later` | 遵循上游 `libcamera` 协议 |
 | `patches/userspace/0006-libva-v4l2-*` | `MIT` | 遵循上游 `qcom-va-driver`（`libva-v4l2`）协议 |
+| `patches/userspace/0007-mangohud-*` | `MIT` | 遵循上游 MangoHud 协议 |
 
 ## 2. 厂商闭源固件与单机校准数据
 
