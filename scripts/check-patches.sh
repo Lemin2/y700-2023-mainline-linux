@@ -73,9 +73,24 @@ for f in "$PATCH_DIR"/*.patch; do
   [[ -n "${in_series[$base]:-}" ]] || fail "unlisted patch file in patches/kernel/: $base"
 done
 
+echo "==> Checking patches/userspace/ integrity and documentation index..."
+USERSPACE_DIR="$REPO_ROOT/patches/userspace"
+USERSPACE_README="$USERSPACE_DIR/README.md"
+[[ -f "$USERSPACE_README" ]] || fail "missing userspace patch index: $USERSPACE_README"
+userspace_count=0
+for f in "$USERSPACE_DIR"/*.patch; do
+  base="$(basename "$f")"
+  [[ -s "$f" ]] || fail "empty userspace patch: $base"
+  grep -q '^--- ' "$f" || fail "$base: missing unified diff header ('--- ')"
+  grep -q '^+++ ' "$f" || fail "$base: missing unified diff header ('+++ ')"
+  grep -qF "$base" "$USERSPACE_README" || fail "$base: not documented in patches/userspace/README.md"
+  userspace_count=$((userspace_count + 1))
+done
+[[ "$userspace_count" -gt 0 ]] || fail "no userspace patches found in $USERSPACE_DIR"
+
 echo "==> Checking repository for forbidden firmware blobs or secrets..."
 if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  bad_files="$(git -C "$REPO_ROOT" ls-files | grep -iE '(^|/)\.env($|\.)|\.(bin|mbn|mdt|wmfw|key|pem)$|\.private\.' | grep -vE '(^|/)\.env\.example$' || true)"
+  bad_files="$(git -C "$REPO_ROOT" ls-files | grep -iE '(^|/)\.env($|\.)|\.(bin|mbn|mdt|wmfw|tlv|key|pem)$|\.private\.' | grep -vE '(^|/)\.env\.example$' || true)"
   if [[ -n "$bad_files" ]]; then
     fail "forbidden binary/secret file(s) tracked in git:"$'\n'"$bad_files"
   fi
@@ -91,4 +106,4 @@ if [[ -n "$KDIR" ]]; then
     || fail "arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts is out of sync with patches/kernel/0001"
 fi
 
-echo "All patch and repository checks passed ($patch_count kernel patches)."
+echo "All patch and repository checks passed ($patch_count kernel patches, $userspace_count userspace patches)."
