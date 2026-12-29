@@ -107,7 +107,7 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
    ```
    确认 UFS 和 `ext4` 驱动已内建或打入 initramfs（使用本仓库 `configs/y700-asphalt.defconfig` 时 `ufs-qcom` 和 `ext4` 默认已内建 `=y`）。
 
-### 3.3 按需编译 7 个上游用户态补丁（对应 6 个项目）
+### 3.3 按需编译 8 个上游用户态补丁（对应 7 个项目）
 
 不打这些补丁系统也能正常开机，但对应的外设或监控体验会受限。需要哪项就拉对应上游源码打补丁编译（明细见 [patches/userspace/README.md](../patches/userspace/README.md)）：
 
@@ -120,6 +120,7 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
 | `0005` | `libcamera` 0.7.0 | 三摄传感器参数与 GPU SoftISP 调色 |
 | `0006` | `qcom-va-driver`（`libva-v4l2`） | 浏览器 4K60 / 8K30 VA-API 一致性大核拷贝与码流快路径 |
 | `0007` | MangoHud `v0.8.4` | Adreno `msm_dpu` fdinfo/devfreq 监控、SM8475 温度 hwmon 与 `qcom-battmgr-bat` 电池读数 |
+| `0008` | `tb322fc-archlinux`（`tb322fc-hall-lid`） | 开机声明 `SW_TABLET_MODE=1`（插键鼠后保留自动旋转），并为霍尔事件增加 250 ms 休眠恢复防抖 |
 
 ### 3.4 几项建议顺手配好的系统参数
 
@@ -137,11 +138,16 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
     btmgmt --index 0 public-addr <UNIQUE_BD_ADDR>
     btmgmt --index 0 power on
     ```
-- **PipeWire / `libcamera` GPU SoftISP DMA-BUF 权限**（`/etc/udev/rules.d/60-y700-dmabuf.rules`）：非 root 摄像头管线配合补丁 `0005` 需要分配 DMA-BUF：
-  ```udev
-  KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"
-  SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
-  ```
+- **PipeWire / `libcamera` GPU SoftISP DMA-BUF 权限与 CAMSS 链路重置**：
+  - 新建 `/etc/udev/rules.d/60-y700-dmabuf.rules`，让非 root 摄像头管线配合补丁 `0005` 正常分配 DMA-BUF：
+    ```udev
+    KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"
+    SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
+    ```
+  - 新建 PipeWire 用户服务覆盖 `/etc/systemd/user/pipewire.service.d/10-y700-camss-reset.conf`，加入 `ExecStartPre=-/usr/bin/media-ctl -d /dev/media0 -r`，避免重启后残留的 CAMSS 媒体链路导致摄像头打开失败。
+- **VA-API 后端指定与开机预加载模块**：
+  - 在 `/etc/environment` 中写入 `LIBVA_DRIVER_NAME=msm`，确保 `mpv`、Chromium/Brave 与 `ffmpeg` 自动选用 `qcom-va-driver`（`qcom_drv_video.so`）。
+  - 在 `/etc/modules-load.d/` 中配置预加载 `qcom_stats` 与 `typec_displayport`，以便开机直接暴露 `/sys/kernel/debug/qcom_stats/*` 休眠驻留统计，并支持长边 USB-C DP Alt-Mode 热插拔。
 - **SLPI 传感器与重力轴矩阵**（`/etc/udev/rules.d/81-y700-sensors.rules`）：把 `iio-sensor-proxy` 绑定到 `fastrpc-sdsp` 并修正 Android 到 Linux 的轴向（设备树中的 90° 面板旋转已由 GNOME Mutter 自动处理）：
   ```udev
   SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel ssc-light ssc-compass ssc-proximity", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd.service iio-sensor-proxy.service"

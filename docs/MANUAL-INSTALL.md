@@ -107,7 +107,7 @@ Bind-mount `/dev`, `/proc`, `/sys` and chroot (or use `systemd-nspawn`):
    ```
    With `configs/y700-asphalt.defconfig`, `ufs-qcom` and `ext4` are already built-in (`=y`).
 
-### 3.3 Build the 7 Upstream Userspace Patches (6 Projects)
+### 3.3 Build the 8 Upstream Userspace Patches (7 Projects)
 
 The system boots without these patches, though the corresponding features below will be missing or degraded. Fetch and build whichever ones you need (see [patches/userspace/README.md](../patches/userspace/README.md)):
 
@@ -120,6 +120,7 @@ The system boots without these patches, though the corresponding features below 
 | `0005` | `libcamera` 0.7.0 | Triple-sensor support and GPU SoftISP AWB/CCM/AGC tuning |
 | `0006` | `qcom-va-driver` (`libva-v4l2`) | Coherent big-core surface copy and bitstream fast-path for 4K60/8K30 browser VA-API |
 | `0007` | MangoHud `v0.8.4` | Adreno `msm_dpu` fdinfo/devfreq telemetry, SM8475 thermal hwmon, and `qcom-battmgr-bat` battery stats |
+| `0008` | `tb322fc-archlinux` (`tb322fc-hall-lid`) | `SW_TABLET_MODE=1` for auto-rotation with mice/keyboards attached, plus 250 ms Hall debounce across `s2idle` resume |
 
 ### 3.4 Recommended Runtime Config
 
@@ -137,11 +138,16 @@ The system boots without these patches, though the corresponding features below 
     btmgmt --index 0 public-addr <UNIQUE_BD_ADDR>
     btmgmt --index 0 power on
     ```
-- **DMA-BUF permissions for PipeWire / `libcamera` GPU SoftISP** (`/etc/udev/rules.d/60-y700-dmabuf.rules`): required so non-root camera pipelines using patch `0005` can allocate DMA-BUF buffers:
-  ```udev
-  KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"
-  SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
-  ```
+- **DMA-BUF permissions & CAMSS media reset for PipeWire / `libcamera` GPU SoftISP**:
+  - Create `/etc/udev/rules.d/60-y700-dmabuf.rules` so non-root camera pipelines using patch `0005` can allocate DMA-BUF buffers:
+    ```udev
+    KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"
+    SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
+    ```
+  - Add a PipeWire user drop-in `/etc/systemd/user/pipewire.service.d/10-y700-camss-reset.conf` with `ExecStartPre=-/usr/bin/media-ctl -d /dev/media0 -r` so stale CAMSS media links are cleared before PipeWire probes cameras.
+- **VA-API driver selection & boot modules**:
+  - Set `LIBVA_DRIVER_NAME=msm` in `/etc/environment` so `mpv`, Chromium/Brave, and `ffmpeg` select `qcom-va-driver` (`qcom_drv_video.so`).
+  - Add `qcom_stats` and `typec_displayport` under `/etc/modules-load.d/` so `/sys/kernel/debug/qcom_stats/*` sleep residency counters and Port 0 USB-C DisplayPort Alt-Mode hotplug are available automatically at boot.
 - **SLPI sensors & mount matrix** (`/etc/udev/rules.d/81-y700-sensors.rules`): binds `iio-sensor-proxy` to `fastrpc-sdsp` with the proper Android-to-Linux axis inversion (GNOME Mutter already applies the 90° panel rotation from DT):
   ```udev
   SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel ssc-light ssc-compass ssc-proximity", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd.service iio-sensor-proxy.service"

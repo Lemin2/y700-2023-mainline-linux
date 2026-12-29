@@ -18,6 +18,7 @@ All source files, patches, configs, and scripts in this repository are distribut
 | `patches/userspace/0005-libcamera-*` | `LGPL-2.1-or-later` | Upstream `libcamera` license |
 | `patches/userspace/0006-libva-v4l2-*` | `MIT` | Upstream `qcom-va-driver` (`libva-v4l2`) license |
 | `patches/userspace/0007-mangohud-*` | `MIT` | Upstream MangoHud license |
+| `patches/userspace/0008-tb322fc-hall-lid-*` | `GPL-3.0-or-later` | Upstream `tb322fc-archlinux` (`tb322fc-hall-lid.c`) license |
 
 ## 2. Proprietary Vendor Firmware & Per-Device Calibration
 

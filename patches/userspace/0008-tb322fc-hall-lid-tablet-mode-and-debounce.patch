@@ -1,0 +1,134 @@
+diff --git a/packages/tb322fc-sensors/tb322fc-hall-lid.c b/packages/tb322fc-sensors/tb322fc-hall-lid.c
+index 88ee957..df4224c 100644
+--- a/packages/tb322fc-sensors/tb322fc-hall-lid.c
++++ b/packages/tb322fc-sensors/tb322fc-hall-lid.c
+@@ -20,6 +20,7 @@
+ #include <linux/uinput.h>
+ 
+ #define SSC_MSG_HALL_EVENT 770
++#define HALL_DEBOUNCE_MS   250
+ 
+ typedef struct {
+     int uinput_fd;
+@@ -28,6 +29,9 @@ typedef struct {
+     SSCClient *client;
+     gulong report_id;
+     int last_state;
++    int pending_state;
++    guint debounce_id;
++    guint dropped_bounces;
+ } HallLidBridge;
+ 
+ static HallLidBridge *g_bridge = NULL;
+@@ -47,8 +51,9 @@ static int uinput_init(void) {
+     }
+ 
+     if (ioctl(fd, UI_SET_EVBIT, EV_SW) < 0 ||
+-        ioctl(fd, UI_SET_SWBIT, SW_LID) < 0) {
+-        g_printerr("Failed to setup uinput EV_SW/SW_LID: %s\n", strerror(errno));
++        ioctl(fd, UI_SET_SWBIT, SW_LID) < 0 ||
++        ioctl(fd, UI_SET_SWBIT, SW_TABLET_MODE) < 0) {
++        g_printerr("Failed to setup uinput EV_SW/SW_LID/SW_TABLET_MODE: %s\n", strerror(errno));
+         close(fd);
+         return -1;
+     }
+@@ -67,7 +72,27 @@ static int uinput_init(void) {
+         return -1;
+     }
+ 
+-    g_print("Created uinput SW_LID device: %s\n", usetup.name);
++    /*
++     * Y700 is a pure slate tablet without a physical laptop hinge.
++     * Assert SW_TABLET_MODE=1 immediately so kernel EVIOCGSW holds tablet mode
++     * and Mutter/GNOME keeps PanelOrientationManaged (auto-rotation + Auto Rotate
++     * quick-settings tile) active even when a Bluetooth/USB mouse is connected.
++     */
++    {
++        struct input_event ev[2];
++        memset(ev, 0, sizeof(ev));
++        ev[0].type = EV_SW;
++        ev[0].code = SW_TABLET_MODE;
++        ev[0].value = 1;
++        ev[1].type = EV_SYN;
++        ev[1].code = SYN_REPORT;
++        ev[1].value = 0;
++        if (write(fd, ev, sizeof(ev)) < 0) {
++            g_printerr("Failed to emit initial SW_TABLET_MODE=1: %s\n", strerror(errno));
++        }
++    }
++
++    g_print("Created uinput SW_LID + SW_TABLET_MODE device: %s\n", usetup.name);
+     return fd;
+ }
+ 
+@@ -90,6 +115,25 @@ static void emit_lid_switch(int fd, int closed) {
+     }
+ }
+ 
++static gboolean on_debounce_timeout(gpointer user_data) {
++    HallLidBridge *bridge = (HallLidBridge *)user_data;
++    bridge->debounce_id = 0;
++
++    if (bridge->pending_state >= 0 && bridge->pending_state != bridge->last_state) {
++        if (bridge->dropped_bounces > 0) {
++            g_print("Debounced %u transient hall events before settling.\n", bridge->dropped_bounces);
++        }
++        bridge->dropped_bounces = 0;
++        bridge->last_state = bridge->pending_state;
++        emit_lid_switch(bridge->uinput_fd, bridge->last_state);
++    } else if (bridge->dropped_bounces > 0) {
++        g_print("Ignored %u bounced hall events (state unchanged: %s).\n",
++                bridge->dropped_bounces, bridge->last_state ? "CLOSED" : "OPEN");
++        bridge->dropped_bounces = 0;
++    }
++    return G_SOURCE_REMOVE;
++}
++
+ static void on_report(SSCClient *client, guint32 msg_id, guint64 uid_high, guint64 uid_low, GArray *buf, gpointer user_data) {
+     (void)client;
+     (void)uid_high;
+@@ -113,9 +157,22 @@ static void on_report(SSCClient *client, guint32 msg_id, guint64 uid_high, guint
+             }
+         }
+ 
+-        if (state >= 0 && state != bridge->last_state) {
+-            bridge->last_state = state;
+-            emit_lid_switch(bridge->uinput_fd, state);
++        if (state >= 0) {
++            /* Emit initial boot state immediately; debounce subsequent bursts (e.g. s2idle resume FIFO drain). */
++            if (bridge->last_state < 0) {
++                bridge->last_state = state;
++                bridge->pending_state = state;
++                emit_lid_switch(bridge->uinput_fd, state);
++                return;
++            }
++
++            if (bridge->debounce_id != 0) {
++                g_source_remove(bridge->debounce_id);
++                bridge->debounce_id = 0;
++                bridge->dropped_bounces++;
++            }
++            bridge->pending_state = state;
++            bridge->debounce_id = g_timeout_add(HALL_DEBOUNCE_MS, on_debounce_timeout, bridge);
+         }
+     }
+ }
+@@ -156,6 +213,7 @@ int main(int argc, char **argv) {
+     HallLidBridge bridge;
+     memset(&bridge, 0, sizeof(bridge));
+     bridge.last_state = -1;
++    bridge.pending_state = -1;
+     g_bridge = &bridge;
+ 
+     signal(SIGINT, on_signal);
+@@ -173,6 +231,10 @@ int main(int argc, char **argv) {
+ 
+     g_main_loop_run(bridge.loop);
+ 
++    if (bridge.debounce_id != 0) {
++        g_source_remove(bridge.debounce_id);
++        bridge.debounce_id = 0;
++    }
+     if (bridge.sensor) {
+         if (bridge.report_id && bridge.client) {
+             g_signal_handler_disconnect(bridge.client, bridge.report_id);

@@ -8,7 +8,7 @@ Runtime settings and workarounds collected on my Lenovo Legion Y700 (2023 / `TB3
 
 ## 1. `mpv` HEVC Playback & the 10-bit `p010` Caveat
 
-In the device tree (`patches/kernel/0001`), `&iris` keeps `dma-coherent` and routes video memory traffic through `mc_virt SLAVE_EBI1`; Iris codec changes live in `patches/kernel/0005`.
+In the device tree (`patches/kernel/0001`), `&iris` keeps `dma-coherent` and routes video memory traffic through `mc_virt SLAVE_EBI1`; Iris codec changes live in `patches/kernel/0005`. Set `LIBVA_DRIVER_NAME=msm` in `/etc/environment` so VA-API clients load `qcom_drv_video.so`.
 
 My `/etc/mpv/mpv.conf` on Wayland:
 
@@ -61,7 +61,7 @@ TU_DEBUG=flushall your-application
 Note that turning the screen off is not the same as entering `s2idle` suspend. To verify real deep sleep:
 
 1. Unplug USB cables/peripherals and make sure no audio or camera stream is active.
-2. Snapshot `/sys/kernel/debug/qcom_stats/soc_sleep_stats` and `subsystem_sleep_stats`.
+2. Load `qcom_stats` (e.g. via `/etc/modules-load.d/`) and snapshot `/sys/kernel/debug/qcom_stats/soc_sleep_stats` and `subsystem_sleep_stats`.
 3. Confirm `/sys/power/mem_sleep` selects `s2idle`, then suspend (e.g., `systemctl suspend` or `rtcwake -m freeze -s 120`).
 4. Read `soc_sleep_stats` / `subsystem_sleep_stats` again after waking and compute residency from the deltas.
 

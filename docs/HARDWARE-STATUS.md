@@ -28,7 +28,7 @@ The **Requires** column below explicitly separates what comes directly from this
 | Long-Edge USB-C, DP & MicroSD | ✅ Working | PMIC GLINK UCSI, `typec_displayport`, `sdhc_2` | Kernel + ADSP firmware | 10 Gbps USB 3 dock, DisplayPort Alt-Mode, USB gadget NCM, MicroSD slot |
 | Short-Edge USB 2.0 & GameSir G8 | 🟡 Requires userspace switch | `f100000.pinctrl` (`GPIO 88`, `28`, `29`) + `eusb2_repeater@4f` | Kernel exposes GPIO/I2C; automation lives in external daemon (`y700-usb-autorole`) | Short-edge USB 2.0 requires toggling `TLMM GPIO 88`; GameSir G8 `SC2150` rescue documented in [SHORT-EDGE-USB-AND-G8-FIX.md](SHORT-EDGE-USB-AND-G8-FIX.md) |
 | Charging & PMIC Bypass | ✅ Working | `qcom_battmgr` | Kernel + ADSP firmware (policy UI/daemon is external) | PD PPS fast charge, hardware `inhibit-charge` (0 mA) and `force-discharge` exposed via `power_supply` sysfs |
-| SLPI Sensors & CDSP | ✅ Working | `slpi`/`cdsp` + `libssc` + `hexagonrpcd` | Kernel + DSP firmware (+ userspace `0002`/`0003` for auto-rotate) | 5 SLPI sensors, Hall switch, Hexagon 790 CDSP FastRPC (`8 MiB VTCM`); Cemuhook DSU gyro bridge is an external service |
+| SLPI Sensors & CDSP | ✅ Working | `slpi`/`cdsp` + `libssc` + `hexagonrpcd` | Kernel + DSP firmware (+ userspace `0002`/`0003` for auto-rotate, `0008` for Hall lid/`SW_TABLET_MODE`) | 5 SLPI sensors, Hall switch, Hexagon 790 CDSP FastRPC (`8 MiB VTCM`); Cemuhook DSU gyro bridge is an external service |
 | Board Thermals & TRNG | ✅ Working | `pmk8350_adc_tm` + `qcom-rng` | Kernel + DTS | 8 board thermal zones + `/dev/hwrng` |
 
 ## Known Hardware & Firmware Limits

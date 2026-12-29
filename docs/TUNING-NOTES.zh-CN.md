@@ -8,7 +8,7 @@
 
 ## 1. `mpv` 播放 HEVC 与 10-bit `p010` 避坑
 
-设备树里的 `&iris` 保留了 `dma-coherent` 并把视频数据通路接到 `mc_virt SLAVE_EBI1`（板级配置在 `patches/kernel/0001`，Iris 编解码驱动修改在 `0005`）。
+设备树里的 `&iris` 保留了 `dma-coherent` 并把视频数据通路接到 `mc_virt SLAVE_EBI1`（板级配置在 `patches/kernel/0001`，Iris 编解码驱动修改在 `0005`）。并在 `/etc/environment` 中设置 `LIBVA_DRIVER_NAME=msm`，确保 VA-API 客户端加载 `qcom_drv_video.so`。
 
 我目前在 Wayland 下用的 `/etc/mpv/mpv.conf`：
 
@@ -61,7 +61,7 @@ TU_DEBUG=flushall your-application
 注意区分“仅息屏”和“真正挂起进 `s2idle`”。检查步骤：
 
 1. 拔掉 USB 线和所有外设，确认没有后台音频流或摄像头占用；
-2. 挂起前先读一次 `/sys/kernel/debug/qcom_stats/soc_sleep_stats` 和 `subsystem_sleep_stats`；
+2. 确保已加载 `qcom_stats` 模块（可写入 `/etc/modules-load.d/`），挂起前先读一次 `/sys/kernel/debug/qcom_stats/soc_sleep_stats` 和 `subsystem_sleep_stats`；
 3. 确认 `/sys/power/mem_sleep` 为 `s2idle`，执行挂起（如 `systemctl suspend` 或 `rtcwake -m freeze -s 120`）；
 4. 唤醒后再读一次 `soc_sleep_stats` / `subsystem_sleep_stats`，按前后计数差值计算驻留比例。
 

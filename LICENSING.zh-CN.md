@@ -18,6 +18,7 @@
 | `patches/userspace/0005-libcamera-*` | `LGPL-2.1-or-later` | 遵循上游 `libcamera` 协议 |
 | `patches/userspace/0006-libva-v4l2-*` | `MIT` | 遵循上游 `qcom-va-driver`（`libva-v4l2`）协议 |
 | `patches/userspace/0007-mangohud-*` | `MIT` | 遵循上游 MangoHud 协议 |
+| `patches/userspace/0008-tb322fc-hall-lid-*` | `GPL-3.0-or-later` | 遵循上游 `tb322fc-archlinux`（`tb322fc-hall-lid.c`）协议 |
 
 ## 2. 厂商闭源固件与单机校准数据
 
