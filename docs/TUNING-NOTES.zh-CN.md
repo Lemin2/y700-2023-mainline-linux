@@ -102,4 +102,4 @@ ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0
 | `0010` | `wl2864c` / `fsa4480` | 摄像头稳压器与 Type-C 音频开关休眠 PM |
 | [短边 USB-C 与小鸡 G8](SHORT-EDGE-USB-AND-G8-FIX.zh-CN.md) | 双口 USB 2.0 / `SC2150` | `TLMM GPIO 88` 切换与 `GPIO 28/29` 接管原理（自动守护进程不在本仓） |
 
-完整桌面环境的演示与更新记录见 [rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)。
+完整桌面环境的演示与更新记录见 [codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/)。

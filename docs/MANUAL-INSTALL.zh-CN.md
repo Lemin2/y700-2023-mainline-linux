@@ -236,4 +236,4 @@ fastboot reboot
 
 ---
 
-我自己在平板上日常用的完整桌面环境（包含控制中心、快捷磁贴和独立后台服务）不在这个仓库里，演示和开发记录见 [rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)；同机型免费 ColorOS 17 原包见 [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)，已解锁 BL 的统一多系统 WebUSB 刷机工具见 [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)。
+我自己在平板上日常用的完整桌面环境（包含控制中心、快捷磁贴和独立后台服务）不在这个仓库里，演示和开发记录见 [codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/)；同机型免费 ColorOS 17 原包见 [tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)，已解锁 BL 的统一多系统 WebUSB 刷机工具见 [tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)。

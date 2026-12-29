@@ -77,7 +77,7 @@
 
 相关站点与实机演示：
 
-- 完整 Ubuntu 桌面演示与开发记录：[rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)
+- 完整 Ubuntu 桌面演示与开发记录：[codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/)
 - 同机型 ColorOS 17 免费原包与离线授权：[tb320fc.rom.codecodev.com](https://tb320fc.rom.codecodev.com/)
 - 已解锁 BL 统一多系统 WebUSB 刷机工具：[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/)（支持单系统、双系统或三分区多系统一键刷入；本仓内核持续开源、原包免费分享，网页一键工具作为爱发电赞赏回馈提供给希望省去手工折腾的朋友）
 
@@ -131,7 +131,7 @@ out/
 
 ## 实机截图
 
-以下截图拍自我平时使用的完整 Ubuntu 桌面环境（包含上文提到的控制中心、快捷磁贴和桌面工具），只编本仓库内核加原生 Ubuntu 界面会不一样。完整录屏在 [rom.codecodev.com/y700-ubuntu/#showcase](https://rom.codecodev.com/y700-ubuntu/#showcase)。
+以下截图拍自我平时使用的完整 Ubuntu 桌面环境（包含上文提到的控制中心、快捷磁贴和桌面工具），只编本仓库内核加原生 Ubuntu 界面会不一样。完整录屏在 [codecodev.com/y700-ubuntu/#showcase](https://codecodev.com/y700-ubuntu/#showcase)。
 
 <table>
   <tr>

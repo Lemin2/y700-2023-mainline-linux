@@ -144,4 +144,4 @@ Bus 001 Device 004: ID 2109:2817 VIA Labs, Inc. USB2.0 Hub  (480M High-Speed)
 
 ---
 
-该自动切换与救援服务随我单独维护的完整桌面环境使用，更多实机记录见 [rom.codecodev.com/y700-ubuntu/](https://rom.codecodev.com/y700-ubuntu/)。
+该自动切换与救援服务随我单独维护的完整桌面环境使用，更多实机记录见 [codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/)。
