@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  KERNEL_VER: "7.3.11"
+  KERNEL_SHA256: "8113b22d40f3b971283e134e5c666b3ad7f3874d9c1e9bbc0356ca3ff6cfc65e"
+  KERNEL_URL: "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.11.tar.xz"
+
+jobs:
+  lint-and-dtb:
+    name: Patch Hygiene, Apply & DTB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      run_kernel_build: ${{ steps.scope.outputs.run_kernel_build }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine whether full kernel build is needed
+        id: scope
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "run_kernel_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          git fetch --no-tags --depth=1 origin "$base_sha"
+          changed="$(git diff --name-only "$base_sha" HEAD)"
+          echo "Changed files:"
+          echo "$changed"
+
+          if grep -qE '^(patches/kernel/|configs/|arch/|scripts/|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+            echo "run_kernel_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_kernel_build=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install lint and DTB build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex gcc-aarch64-linux-gnu make shellcheck xz-utils
+
+      - name: Run static patch and script checks
+        run: ./scripts/check-patches.sh
+
+      - name: Cache official Linux ${{ env.KERNEL_VER }} tarball
+        id: kernel-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/kernel-cache/linux-7.3.11.tar.xz
+          key: linux-${{ env.KERNEL_VER }}-${{ env.KERNEL_SHA256 }}
+
+      - name: Fetch and verify Linux ${{ env.KERNEL_VER }} tarball
+        run: |
+          mkdir -p ~/kernel-cache
+          TAR=~/kernel-cache/linux-${KERNEL_VER}.tar.xz
+          if [[ ! -f "$TAR" ]]; then
+            curl -fL "$KERNEL_URL" -o "${TAR}.part"
+            mv "${TAR}.part" "$TAR"
+          fi
+          echo "${KERNEL_SHA256}  ${TAR}" | sha256sum -c -
+
+      - name: Extract, apply patches, verify DTS sync, and compile DTB
+        run: |
+          mkdir -p "$RUNNER_TEMP/dtb-check"
+          tar -xf ~/kernel-cache/linux-${KERNEL_VER}.tar.xz -C "$RUNNER_TEMP/dtb-check"
+          KDIR="$RUNNER_TEMP/dtb-check/linux-${KERNEL_VER}"
+          ODIR="$RUNNER_TEMP/dtb-check/out"
+
+          ./scripts/check-patches.sh "$KDIR"
+
+          mkdir -p "$ODIR"
+          cp configs/y700-asphalt.defconfig "$ODIR/.config"
+          make -C "$KDIR" O="$ODIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C "$KDIR" O="$ODIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" \
+            qcom/sm8475-lenovo-asphalt.dtb
+          ls -lh "$ODIR/arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dtb"
+
+  kernel-build:
+    name: ARM64 Kernel, DTB & Modules Build
+    needs: lint-and-dtb
+    if: needs.lint-and-dtb.outputs.run_kernel_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ARM64 kernel cross-build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison ccache curl flex gcc-aarch64-linux-gnu kmod \
+            libelf-dev libssl-dev make python3 xz-utils zstd
+
+      - name: Restore Linux ${{ env.KERNEL_VER }} tarball cache
+        uses: actions/cache@v4
+        with:
+          path: ~/kernel-cache/linux-7.3.11.tar.xz
+          key: linux-${{ env.KERNEL_VER }}-${{ env.KERNEL_SHA256 }}
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.cache/ccache
+          key: ccache-linux-${{ env.KERNEL_VER }}-arm64-${{ hashFiles('configs/y700-asphalt.defconfig', 'patches/kernel/**') }}
+          restore-keys: |
+            ccache-linux-${{ env.KERNEL_VER }}-arm64-
+
+      - name: Build ARM64 kernel, DTB, and modules via scripts/build-kernel.sh
+        env:
+          CCACHE_DIR: /home/runner/.cache/ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: "1"
+          CCACHE_NOHASHDIR: "1"
+          CCACHE_SLOPPINESS: file_macro,time_macros,include_file_mtime,include_file_ctime
+          KBUILD_BUILD_TIMESTAMP: "1970-01-01 00:00:00 UTC"
+        run: |
+          mkdir -p "$RUNNER_TEMP/ccache-bin" "$RUNNER_TEMP/src" "$RUNNER_TEMP/build" "$RUNNER_TEMP/out"
+          ln -sf "$(command -v ccache)" "$RUNNER_TEMP/ccache-bin/aarch64-linux-gnu-gcc"
+          export PATH="$RUNNER_TEMP/ccache-bin:$PATH"
+          export CCACHE_BASEDIR="$RUNNER_TEMP"
+
+          if [[ -f ~/kernel-cache/linux-${KERNEL_VER}.tar.xz ]]; then
+            ln -sf ~/kernel-cache/linux-${KERNEL_VER}.tar.xz "$RUNNER_TEMP/src/linux-${KERNEL_VER}.tar.xz"
+          fi
+
+          ccache --zero-stats
+          KDIR="$RUNNER_TEMP/src/linux-${KERNEL_VER}" \
+          ODIR="$RUNNER_TEMP/build/kernel" \
+          OUT="$RUNNER_TEMP/out" \
+          ./scripts/build-kernel.sh
+
+          echo "==> ccache statistics"
+          ccache --show-stats
+
+          tar -C "$RUNNER_TEMP/out/modules" -czf "$RUNNER_TEMP/out/modules.tar.gz" lib
+          (cd "$RUNNER_TEMP/out" && sha256sum modules.tar.gz >> SHA256SUMS.txt)
+          cat "$RUNNER_TEMP/out/SHA256SUMS.txt"
+
+          {
+            echo "### ARM64 Kernel Build Artifacts"
+            echo '```'
+            cat "$RUNNER_TEMP/out/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload kernel build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: y700-linux-${{ env.KERNEL_VER }}-arm64-${{ github.run_number }}
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/out/Image
+            ${{ runner.temp }}/out/sm8475-lenovo-asphalt.dtb
+            ${{ runner.temp }}/out/kernel.config
+            ${{ runner.temp }}/out/modules.tar.gz
+            ${{ runner.temp }}/out/SHA256SUMS.txt

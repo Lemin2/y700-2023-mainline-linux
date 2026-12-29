@@ -19,7 +19,8 @@ fi
 # Prevent git apply from walking up to this outer repository when KDIR is an
 # unpacked tarball inside ./src/linux-7.3.11 (which would silently skip patches).
 KDIR="$(cd "$KDIR" && pwd -P)"
-export GIT_CEILING_DIRECTORIES="$(dirname "$KDIR")"
+GIT_CEILING_DIRECTORIES="$(dirname "$KDIR")"
+export GIT_CEILING_DIRECTORIES
 
 while IFS= read -r patch || [[ -n "$patch" ]]; do
   [[ -z "$patch" || "$patch" == \#* ]] && continue
