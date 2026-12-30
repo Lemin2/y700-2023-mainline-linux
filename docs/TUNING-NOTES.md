@@ -104,6 +104,7 @@ General approach only—my pre-tuned Steam/FEX setup and custom HUD presets are 
 | `0008` | UFS / `qcom_battmgr` | UFS `850 MHz` OPP, quiesce fix, USB plug-in wakeup |
 | `0009` | Adreno 730 (`drm/msm`) | `900 MHz` OPP, UBWC restore, GMU HFI IRQ & deadlock fixes |
 | `0010` | `wl2864c` / `fsa4480` | Camera regulator & Type-C switch system-sleep PM |
+| `0011` | `drm/msm` / `panel-novatek-nt36523` | Seamless zero-black-screen DFPS VFP refresh switching (`48 / 60 / 120 / 144 Hz`) |
 | [Short-Edge USB-C & GameSir G8](SHORT-EDGE-USB-AND-G8-FIX.md) | USB 2.0 mux / `SC2150` | `TLMM GPIO 88` mux & `GPIO 28/29` handling (auto-daemon lives outside this repo) |
 
 Demos and updates for my full desktop setup live at [codecodev.com/en/y700-ubuntu/](https://codecodev.com/en/y700-ubuntu/?from=gh_docs).

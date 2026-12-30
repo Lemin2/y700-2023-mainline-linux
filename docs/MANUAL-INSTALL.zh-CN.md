@@ -107,20 +107,21 @@ sudo cp -a out/modules/lib/modules/* /mnt/y700-root/lib/modules/
    ```
    确认 UFS 和 `ext4` 驱动已内建或打入 initramfs（使用本仓库 `configs/y700-asphalt.defconfig` 时 `ufs-qcom` 和 `ext4` 默认已内建 `=y`）。
 
-### 3.3 按需编译 8 个上游用户态补丁（对应 7 个项目）
+### 3.3 按需编译 9 个上游用户态补丁（对应 7 个项目）
 
 不打这些补丁系统也能正常开机，但对应的外设或监控体验会受限。需要哪项就拉对应上游源码打补丁编译（明细见 [patches/userspace/README.md](../patches/userspace/README.md)）：
 
 | 补丁 | 上游项目 | 作用 |
 |---|---|---|
 | `0001` | PipeWire | 摄像头预览跟随 4 向屏幕旋转 |
-| `0002` | `iio-sensor-proxy` | 修复 SSC 传感器初始化与 D-Bus 注册竞态 |
-| `0003` | `iio-sensor-proxy` | 自动旋转增加 500 ms 防抖 |
+| `0002` | `iio-sensor-proxy` `3.9` | 修复 SSC 传感器初始化与 D-Bus 注册竞态（已并入 `0009`） |
+| `0003` | `iio-sensor-proxy` `3.9` | 自动旋转增加 500 ms 防抖（已并入 `0009`） |
 | `0004` | Linaro `audioreach-topology` | USB-C DisplayPort 硬件音频拓扑（需配合本机 ALSA UCM2 配置，本仓未打包 UCM2） |
 | `0005` | `libcamera` 0.7.0 | 三摄传感器参数与 GPU SoftISP 调色 |
 | `0006` | `qcom-va-driver`（`libva-v4l2`） | 浏览器 4K60 / 8K30 VA-API 一致性大核拷贝与码流快路径 |
 | `0007` | MangoHud `v0.8.4` | Adreno `msm_dpu` fdinfo/devfreq 监控、SM8475 温度 hwmon 与 `qcom-battmgr-bat` 电池读数 |
 | `0008` | `tb322fc-archlinux`（`tb322fc-hall-lid`） | 开机声明 `SW_TABLET_MODE=1`（插键鼠后保留自动旋转），并为霍尔事件增加 250 ms 休眠恢复防抖 |
+| `0009` | `iio-sensor-proxy` `3.9` | 基于原生 `3.9` 的累计完整补丁（含 `0002` + `0003`）：修复罗盘空广播刷屏、`GList` 泄漏并增加 `MAX(1.0 lux, 2.5%)` 环境光死区 |
 
 ### 3.4 几项建议顺手配好的系统参数
 

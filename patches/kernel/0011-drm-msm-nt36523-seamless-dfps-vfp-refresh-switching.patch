@@ -1,0 +1,1572 @@
+From: CodeCoDev <dev@codecodev.com>
+Subject: [PATCH] drm/msm, panel/nt36523: seamless zero-black-screen DFPS VFP refresh switching (48/60/120/144 Hz)
+
+Implement true hardware-synchronized Qualcomm DFPS VFP (Vertical Front Porch)
+dynamic refresh rate switching for the Lenovo Legion Y700 2nd Gen (TB320FC)
+dual-DSI C-PHY Novatek NT36523N panel:
+
+1. Unified 144 Hz burst-mode DSI clock (829829 kHz pixel clock / 686.6 MHz C-PHY
+   symbol clock / 410.4 kHz line rate) across all four modes:
+   - 144 Hz (vfp=30,   vtotal=2850)
+   - 120 Hz (vfp=600,  vtotal=3420, preferred)
+   -  60 Hz (vfp=4020, vtotal=6840)
+   -  48 Hz (vfp=5730, vtotal=8550, 2x 24fps cinema / touch-safe low-power floor)
+   Verified on silicon: NT36523N TDDI touch MCU runs cleanly with zero WDT
+   errors across all four modes using 0xb3=0x12 + 0x27/0x78=0x80 (VFP <= 5730
+   lines stays strictly inside the TDDI VSYNC watchdog window).
+
+2. Explicit opt-in DFPS callback interface (include/drm/msm_dsi_dfps.h) with
+   rw_semaphore protection and host membership validation.
+
+3. Atomic modeset bypass in msm_atomic_check() -> dpu_kms_check_seamless_vfp()
+   when only VFP changes (identical H-timings, V-active/VBP/VSW, pixel clock,
+   and panel opt-in), keeping CRTC/encoder/DSI/PHY/panel powered on with zero
+   black screen, zero panel reset, and zero framebuffer stall.
+
+4. Scanline-safe synchronized double-buffered commit (dpu_encoder_seamless_vfp_kickoff):
+   programs INTF_VSYNC_PERIOD_F0, INTF_DISPLAY_V_END_F0, INTF_ACTIVE_V_END_F0,
+   DSI_TOTAL, DSI_ACTIVE_V, and DSI_ACTIVE_VSYNC_VPOS with DSI_TIMING_DB_MODE=1,
+   waits for a safe active-region scanline window away from vblank, then fires
+   DSI0 TIMING_FLUSH + DSI1 TIMING_FLUSH + DPU CTL_FLUSH inside a single
+   IRQ-disabled critical section, updating vblank timestamping after frame latch.
+
+---
+--- a/include/drm/msm_dsi_dfps.h
++++ b/include/drm/msm_dsi_dfps.h
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _DRM_MSM_DSI_DFPS_H_
++#define _DRM_MSM_DSI_DFPS_H_
++
++#include <linux/types.h>
++
++struct mipi_dsi_host;
++
++struct msm_dsi_dfps_ops {
++	bool (*can_seamless_vfp)(void *ctx, unsigned int old_hz,
++				 unsigned int new_hz);
++	int (*pre_vfp_switch)(void *ctx, unsigned int old_hz,
++			      unsigned int new_hz);
++	int (*post_vfp_switch)(void *ctx, unsigned int old_hz,
++			       unsigned int new_hz, int switch_err);
++};
++
++#if IS_REACHABLE(CONFIG_DRM_MSM_DSI)
++int msm_dsi_host_register_dfps_ops(struct mipi_dsi_host *host,
++				   const struct msm_dsi_dfps_ops *ops,
++				   void *ctx);
++void msm_dsi_host_unregister_dfps_ops(struct mipi_dsi_host *host);
++#else
++static inline int msm_dsi_host_register_dfps_ops(
++		struct mipi_dsi_host *host,
++		const struct msm_dsi_dfps_ops *ops,
++		void *ctx)
++{
++	return 0;
++}
++
++static inline void msm_dsi_host_unregister_dfps_ops(struct mipi_dsi_host *host)
++{
++}
++#endif
++
++#endif /* _DRM_MSM_DSI_DFPS_H_ */
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -24,6 +24,7 @@
+ #include <drm/drm_self_refresh_helper.h>
+ 
+ #include "dpu_kms.h"
++#include "dsi/dsi.h"
+ #include "dpu_hw_lm.h"
+ #include "dpu_hw_ctl.h"
+ #include "dpu_hw_dspp.h"
+@@ -753,7 +754,20 @@
+  */
+ void dpu_crtc_complete_commit(struct drm_crtc *crtc)
+ {
++	struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
++
+ 	trace_dpu_crtc_complete_commit(DRMID(crtc));
++	if (dpu_crtc->seamless_vfp_in_flight) {
++		if (!dpu_crtc->seamless_err)
++			drm_calc_timestamping_constants(crtc,
++							&dpu_crtc->seamless_new_mode);
++		msm_dsi_manager_seamless_vfp_done(dpu_crtc->seamless_dsi_id,
++						  dpu_crtc->seamless_old_hz,
++						  dpu_crtc->seamless_new_hz,
++						  dpu_crtc->seamless_err);
++		dpu_crtc->seamless_vfp_in_flight = false;
++		dpu_crtc->seamless_err = 0;
++	}
+ 	dpu_core_perf_crtc_update(crtc, 0);
+ 	_dpu_crtc_complete_flip(crtc);
+ }
+@@ -1080,6 +1094,100 @@
+  * dpu_crtc_commit_kickoff - trigger kickoff of the commit for this crtc
+  * @crtc: Pointer to drm crtc object
+  */
++static int dpu_crtc_wait_vblank_advance(struct drm_crtc *crtc)
++{
++	u64 before = drm_crtc_vblank_count(crtc);
++
++	drm_crtc_wait_one_vblank(crtc);
++	if (drm_crtc_vblank_count(crtc) == before)
++		return -ETIMEDOUT;
++	return 0;
++}
++
++static void dpu_crtc_kickoff_seamless_vfp(struct drm_crtc *crtc,
++					  struct drm_encoder *encoder)
++{
++	struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
++	struct dpu_crtc_state *cstate = to_dpu_crtc_state(crtc->state);
++	const struct drm_display_mode *new_mode = &crtc->state->adjusted_mode;
++	int dsi_id = dpu_encoder_get_dsi_id(encoder);
++	int old_vtotal = cstate->seamless_old_mode.vtotal;
++	int line, ret;
++
++	dpu_crtc->seamless_vfp_in_flight = true;
++	dpu_crtc->seamless_dsi_id = dsi_id;
++	dpu_crtc->seamless_old_hz = cstate->seamless_old_vrefresh;
++	dpu_crtc->seamless_new_hz = cstate->seamless_new_vrefresh;
++	drm_mode_init(&dpu_crtc->seamless_new_mode, new_mode);
++	dpu_crtc->seamless_err = 0;
++
++	/*
++	 * Keep vblank->hwmode matched to the active hardware scanout timing
++	 * until the new VFP latches at VSYNC (updated in complete_commit).
++	 */
++	drm_calc_timestamping_constants(crtc, &cstate->seamless_old_mode);
++
++	if (dsi_id < 0 || old_vtotal <= 0) {
++		dpu_crtc->seamless_err = -EINVAL;
++		goto fallback_kickoff;
++	}
++
++	ret = msm_dsi_manager_seamless_vfp_pre(dsi_id,
++					       cstate->seamless_old_vrefresh,
++					       cstate->seamless_new_vrefresh);
++	if (ret) {
++		DPU_ERROR("crtc%d seamless VFP pre-switch failed: %d\n",
++			  crtc->base.id, ret);
++		dpu_crtc->seamless_err = ret;
++		goto fallback_kickoff;
++	}
++
++	/*
++	 * Ensure >= ~2.5 ms (~1100 lines at 410 kHz line rate) before next
++	 * VSYNC so DSI and DPU never straddle a frame boundary.
++	 */
++	line = dpu_encoder_get_linecount(encoder);
++	if (line < 10 || line > old_vtotal - 1100) {
++		ret = dpu_crtc_wait_vblank_advance(crtc);
++		if (ret) {
++			DPU_ERROR("crtc%d seamless VFP vblank sync timeout\n",
++				  crtc->base.id);
++			dpu_crtc->seamless_err = ret;
++			goto fallback_kickoff;
++		}
++	}
++
++	ret = msm_dsi_manager_seamless_vfp_stage(dsi_id, new_mode);
++	if (ret) {
++		DPU_ERROR("crtc%d seamless VFP DSI stage failed: %d\n",
++			  crtc->base.id, ret);
++		dpu_crtc->seamless_err = ret;
++		goto fallback_kickoff;
++	}
++
++	dpu_encoder_seamless_vfp_stage(encoder, new_mode);
++
++	/* Guard against preemption during staging near end of frame */
++	line = dpu_encoder_get_linecount(encoder);
++	if (line < 0 || line > old_vtotal - 400) {
++		ret = dpu_crtc_wait_vblank_advance(crtc);
++		if (ret) {
++			DPU_ERROR("crtc%d seamless VFP late sync timeout\n",
++				  crtc->base.id);
++			dpu_crtc->seamless_err = ret;
++			goto fallback_kickoff;
++		}
++	}
++
++	dpu_encoder_seamless_vfp_kickoff(encoder, dsi_id);
++	dpu_encoder_start_frame_done_timer(encoder);
++	return;
++
++fallback_kickoff:
++	dpu_encoder_kickoff(encoder);
++	dpu_encoder_start_frame_done_timer(encoder);
++}
++
+ void dpu_crtc_commit_kickoff(struct drm_crtc *crtc)
+ {
+ 	struct drm_encoder *encoder;
+@@ -1121,8 +1229,12 @@
+ 
+ 		drm_for_each_encoder_mask(encoder, crtc->dev,
+ 				crtc->state->encoder_mask) {
+-			dpu_encoder_kickoff(encoder);
+-			dpu_encoder_start_frame_done_timer(encoder);
++			if (cstate->seamless_vfp_update) {
++				dpu_crtc_kickoff_seamless_vfp(crtc, encoder);
++			} else {
++				dpu_encoder_kickoff(encoder);
++				dpu_encoder_start_frame_done_timer(encoder);
++			}
+ 		}
+ 	}
+ 
+@@ -1169,6 +1281,9 @@
+ 
+ 	/* duplicate base helper */
+ 	__drm_atomic_helper_crtc_duplicate_state(crtc, &cstate->base);
++	cstate->seamless_vfp_update = false;
++	cstate->seamless_old_vrefresh = 0;
++	cstate->seamless_new_vrefresh = 0;
+ 
+ 	return &cstate->base;
+ }
+@@ -1519,6 +1634,104 @@
+ 	return 0;
+ }
+ 
++static bool dpu_modes_are_vfp_only_diff(const struct drm_display_mode *a,
++					const struct drm_display_mode *b)
++{
++	int vfp_a, vfp_b;
++
++	if (a->clock != b->clock || a->clock <= 0)
++		return false;
++	if (a->hdisplay != b->hdisplay ||
++	    a->hsync_start != b->hsync_start ||
++	    a->hsync_end != b->hsync_end ||
++	    a->htotal != b->htotal ||
++	    a->hskew != b->hskew)
++		return false;
++	if (a->vdisplay != b->vdisplay)
++		return false;
++	if ((a->vsync_end - a->vsync_start) != (b->vsync_end - b->vsync_start))
++		return false;
++	if ((a->vtotal - a->vsync_end) != (b->vtotal - b->vsync_end))
++		return false;
++	if (a->flags != b->flags)
++		return false;
++	if ((a->flags | b->flags) &
++	    (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN))
++		return false;
++	if (b->vtotal < b->vsync_end || b->vsync_end < b->vsync_start ||
++	    b->vsync_start < b->vdisplay || b->vtotal > 0xffff)
++		return false;
++
++	vfp_a = a->vsync_start - a->vdisplay;
++	vfp_b = b->vsync_start - b->vdisplay;
++	return vfp_a != vfp_b;
++}
++
++void dpu_crtc_check_seamless_vfp(struct drm_atomic_commit *state,
++				 struct drm_crtc_state *old_crtc_state,
++				 struct drm_crtc_state *new_crtc_state)
++{
++	struct drm_crtc *crtc = new_crtc_state->crtc;
++	struct dpu_crtc_state *old_cstate = to_dpu_crtc_state(old_crtc_state);
++	struct dpu_crtc_state *new_cstate = to_dpu_crtc_state(new_crtc_state);
++	struct drm_encoder *encoder = NULL, *enc;
++	unsigned int old_hz, new_hz;
++
++	new_cstate->seamless_vfp_update = false;
++
++	if (!old_crtc_state->enable || !new_crtc_state->enable ||
++	    !old_crtc_state->active || !new_crtc_state->active)
++		return;
++	if (old_crtc_state->self_refresh_active ||
++	    new_crtc_state->self_refresh_active)
++		return;
++	if (!new_crtc_state->mode_changed ||
++	    new_crtc_state->active_changed ||
++	    new_crtc_state->connectors_changed ||
++	    new_crtc_state->color_mgmt_changed)
++		return;
++	if (!!old_crtc_state->ctm != !!new_crtc_state->ctm)
++		return;
++	if (old_crtc_state->vrr_enabled != new_crtc_state->vrr_enabled)
++		return;
++	if (old_crtc_state->encoder_mask != new_crtc_state->encoder_mask ||
++	    hweight32(new_crtc_state->encoder_mask) != 1)
++		return;
++	if (drm_crtc_in_clone_mode(old_crtc_state) ||
++	    drm_crtc_in_clone_mode(new_crtc_state))
++		return;
++	if (!old_cstate->num_mixers || !new_cstate->num_mixers)
++		return;
++	if (!dpu_modes_are_vfp_only_diff(&old_crtc_state->mode,
++					 &new_crtc_state->mode) ||
++	    !dpu_modes_are_vfp_only_diff(&old_crtc_state->adjusted_mode,
++					 &new_crtc_state->adjusted_mode))
++		return;
++
++	old_hz = drm_mode_vrefresh(&old_crtc_state->adjusted_mode);
++	new_hz = drm_mode_vrefresh(&new_crtc_state->adjusted_mode);
++	if (!old_hz || !new_hz)
++		return;
++
++	drm_for_each_encoder_mask(enc, crtc->dev, new_crtc_state->encoder_mask)
++		encoder = enc;
++	if (!encoder ||
++	    !dpu_encoder_can_seamless_vfp(encoder, state, old_hz, new_hz))
++		return;
++
++	new_cstate->seamless_vfp_update = true;
++	new_cstate->seamless_old_vrefresh = old_hz;
++	new_cstate->seamless_new_vrefresh = new_hz;
++	drm_mode_init(&new_cstate->seamless_old_mode,
++		      &old_crtc_state->adjusted_mode);
++	new_crtc_state->mode_changed = false;
++
++	DRM_DEBUG_ATOMIC("crtc%d seamless VFP %u Hz -> %u Hz (vtotal %d -> %d)\n",
++			 crtc->base.id, old_hz, new_hz,
++			 old_crtc_state->adjusted_mode.vtotal,
++			 new_crtc_state->adjusted_mode.vtotal);
++}
++
+ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+ 		struct drm_atomic_commit *state)
+ {
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+@@ -183,6 +183,14 @@
+ 	struct dpu_core_perf_params cur_perf;
+ 
+ 	struct dpu_crtc_smmu_state_data smmu_state;
++
++	/* Commit-thread private state for seamless VFP refresh switching */
++	bool seamless_vfp_in_flight;
++	int seamless_dsi_id;
++	unsigned int seamless_old_hz;
++	unsigned int seamless_new_hz;
++	struct drm_display_mode seamless_new_mode;
++	int seamless_err;
+ };
+ 
+ #define to_dpu_crtc(x) container_of(x, struct dpu_crtc, base)
+@@ -225,6 +233,11 @@
+ 
+ 	enum dpu_crtc_crc_source crc_source;
+ 	int crc_frame_skip_count;
++
++	bool seamless_vfp_update;
++	unsigned int seamless_old_vrefresh;
++	unsigned int seamless_new_vrefresh;
++	struct drm_display_mode seamless_old_mode;
+ };
+ 
+ #define to_dpu_crtc_state(x) \
+@@ -242,6 +255,10 @@
+ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
+ 				struct drm_crtc_state *new_crtc_state);
+ 
++void dpu_crtc_check_seamless_vfp(struct drm_atomic_commit *state,
++				 struct drm_crtc_state *old_crtc_state,
++				 struct drm_crtc_state *new_crtc_state);
++
+ int dpu_crtc_vblank(struct drm_crtc *crtc, bool en);
+ 
+ void dpu_crtc_vblank_callback(struct drm_crtc *crtc);
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -19,6 +19,7 @@
+ #include <drm/drm_framebuffer.h>
+ 
+ #include "msm_drv.h"
++#include "dsi/dsi.h"
+ #include "dpu_kms.h"
+ #include "dpu_hwio.h"
+ #include "dpu_hw_catalog.h"
+@@ -2132,11 +2133,18 @@
+ void dpu_encoder_start_frame_done_timer(struct drm_encoder *drm_enc)
+ {
+ 	struct dpu_encoder_virt *dpu_enc;
++	struct dpu_crtc_state *cstate;
++	unsigned int vrefresh;
+ 	unsigned long timeout_ms;
+ 
+ 	dpu_enc = to_dpu_encoder_virt(drm_enc);
+-	timeout_ms = DPU_ENCODER_FRAME_DONE_TIMEOUT_FRAMES * 1000 /
+-			drm_mode_vrefresh(&drm_enc->crtc->state->adjusted_mode);
++	vrefresh = drm_mode_vrefresh(&drm_enc->crtc->state->adjusted_mode);
++	cstate = to_dpu_crtc_state(drm_enc->crtc->state);
++	if (cstate->seamless_vfp_update && cstate->seamless_old_vrefresh)
++		vrefresh = min(vrefresh, cstate->seamless_old_vrefresh);
++	if (!vrefresh)
++		vrefresh = 30;
++	timeout_ms = DPU_ENCODER_FRAME_DONE_TIMEOUT_FRAMES * 1000 / vrefresh;
+ 
+ 	atomic_set(&dpu_enc->frame_done_timeout_ms, timeout_ms);
+ 	mod_timer(&dpu_enc->frame_done_timer,
+@@ -2144,6 +2152,125 @@
+ 
+ }
+ 
++int dpu_encoder_get_dsi_id(struct drm_encoder *drm_enc)
++{
++	struct dpu_encoder_virt *dpu_enc;
++
++	if (!drm_enc)
++		return -1;
++
++	dpu_enc = to_dpu_encoder_virt(drm_enc);
++	if (dpu_enc->disp_info.intf_type != INTF_DSI ||
++	    dpu_enc->disp_info.is_cmd_mode ||
++	    !dpu_enc->disp_info.num_of_h_tiles)
++		return -1;
++
++	return dpu_enc->disp_info.h_tile_instance[0];
++}
++
++bool dpu_encoder_can_seamless_vfp(struct drm_encoder *drm_enc,
++				  struct drm_atomic_commit *state,
++				  unsigned int old_hz, unsigned int new_hz)
++{
++	struct dpu_encoder_virt *dpu_enc;
++	int dsi_id;
++	unsigned int i;
++
++	if (!drm_enc)
++		return false;
++
++	dpu_enc = to_dpu_encoder_virt(drm_enc);
++	if (!dpu_enc->enabled || !dpu_enc->num_phys_encs)
++		return false;
++
++	if (dpu_encoder_needs_modeset(drm_enc, state))
++		return false;
++
++	dsi_id = dpu_encoder_get_dsi_id(drm_enc);
++	if (dsi_id < 0)
++		return false;
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (!phys || phys->enable_state != DPU_ENC_ENABLED ||
++		    !phys->ops.update_vfp || !phys->hw_intf || !phys->hw_ctl)
++			return false;
++	}
++
++	return msm_dsi_manager_can_seamless_vfp(dsi_id, old_hz, new_hz);
++}
++
++void dpu_encoder_seamless_vfp_stage(struct drm_encoder *drm_enc,
++				    const struct drm_display_mode *mode)
++{
++	struct dpu_encoder_virt *dpu_enc;
++
++	if (!drm_enc || !mode)
++		return;
++
++	dpu_enc = to_dpu_encoder_virt(drm_enc);
++	if (dpu_enc->cur_slave && dpu_enc->cur_slave->ops.update_vfp)
++		dpu_enc->cur_slave->ops.update_vfp(dpu_enc->cur_slave, mode);
++	if (dpu_enc->cur_master && dpu_enc->cur_master->ops.update_vfp)
++		dpu_enc->cur_master->ops.update_vfp(dpu_enc->cur_master, mode);
++}
++
++void dpu_encoder_seamless_vfp_kickoff(struct drm_encoder *drm_enc, int dsi_id)
++{
++	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(drm_enc);
++	struct dpu_hw_ctl *ctl;
++	uint32_t i, pending_flush = 0;
++	unsigned long lock_flags;
++
++	DPU_ATRACE_BEGIN("encoder_seamless_kickoff");
++	trace_dpu_enc_kickoff(DRMID(drm_enc));
++
++	/*
++	 * Trigger DSI TIMING_FLUSH (DSI0 + DSI1) and DPU CTL_FLUSH inside one
++	 * IRQ-disabled critical section so all timing engines latch on the
++	 * exact same VSYNC boundary.
++	 */
++	spin_lock_irqsave(&dpu_enc->enc_spinlock, lock_flags);
++
++	msm_dsi_manager_seamless_vfp_trigger(dsi_id);
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (phys->enable_state == DPU_ENC_DISABLED)
++			continue;
++
++		ctl = phys->hw_ctl;
++		if (phys->split_role != ENC_ROLE_SLAVE)
++			set_bit(i, dpu_enc->frame_busy_mask);
++
++		if (!phys->ops.needs_single_flush ||
++		    !phys->ops.needs_single_flush(phys))
++			_dpu_encoder_trigger_flush(&dpu_enc->base, phys, 0x0);
++		else if (ctl->ops.get_pending_flush)
++			pending_flush |= ctl->ops.get_pending_flush(ctl);
++	}
++
++	if (pending_flush && dpu_enc->cur_master)
++		_dpu_encoder_trigger_flush(&dpu_enc->base,
++					   dpu_enc->cur_master,
++					   pending_flush);
++
++	_dpu_encoder_trigger_start(dpu_enc->cur_master);
++
++	spin_unlock_irqrestore(&dpu_enc->enc_spinlock, lock_flags);
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (phys->ops.handle_post_kickoff)
++			phys->ops.handle_post_kickoff(phys);
++	}
++
++	DPU_ATRACE_END("encoder_seamless_kickoff");
++}
++
+ /**
+  * dpu_encoder_kickoff - trigger a double buffer flip of the ctl path
+  *	(i.e. ctl flush and start) immediately.
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+@@ -98,4 +98,15 @@
+ bool dpu_encoder_is_valid_for_commit(struct drm_encoder *drm_enc);
+ 
+ void dpu_encoder_start_frame_done_timer(struct drm_encoder *drm_enc);
++
++int dpu_encoder_get_dsi_id(struct drm_encoder *drm_enc);
++
++bool dpu_encoder_can_seamless_vfp(struct drm_encoder *drm_enc,
++				  struct drm_atomic_commit *state,
++				  unsigned int old_hz, unsigned int new_hz);
++
++void dpu_encoder_seamless_vfp_stage(struct drm_encoder *drm_enc,
++				    const struct drm_display_mode *mode);
++
++void dpu_encoder_seamless_vfp_kickoff(struct drm_encoder *drm_enc, int dsi_id);
+ #endif /* __DPU_ENCODER_H__ */
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -113,6 +113,8 @@
+ 	void (*restore)(struct dpu_encoder_phys *phys);
+ 	int (*get_line_count)(struct dpu_encoder_phys *phys);
+ 	int (*get_frame_count)(struct dpu_encoder_phys *phys);
++	void (*update_vfp)(struct dpu_encoder_phys *phys_enc,
++			const struct drm_display_mode *mode);
+ 	void (*prepare_wb_job)(struct dpu_encoder_phys *phys_enc,
+ 			struct drm_writeback_job *job);
+ 	void (*cleanup_wb_job)(struct dpu_encoder_phys *phys_enc,
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -540,7 +540,7 @@
+ 
+ 	ret = wait_event_timeout(phys_enc->pending_kickoff_wq,
+ 		(hw_ctl->ops.get_flush_register(hw_ctl) == 0),
+-		msecs_to_jiffies(50));
++		msecs_to_jiffies(100));
+ 	if (ret <= 0) {
+ 		DPU_ERROR("vblank timeout: %x\n", hw_ctl->ops.get_flush_register(hw_ctl));
+ 		return -ETIMEDOUT;
+@@ -736,6 +736,49 @@
+ 	return s.frame_count;
+ }
+ 
++static void dpu_encoder_phys_vid_update_vfp(
++		struct dpu_encoder_phys *phys_enc,
++		const struct drm_display_mode *new_mode)
++{
++	struct drm_display_mode mode;
++	struct dpu_hw_intf_timing_params timing_params = { 0 };
++	struct dpu_hw_ctl *ctl = phys_enc->hw_ctl;
++	unsigned long lock_flags;
++	u32 fmt_fourcc;
++
++	if (!phys_enc->hw_intf || !ctl ||
++	    !phys_enc->hw_intf->ops.update_vsync_period)
++		return;
++
++	phys_enc->cached_mode = *new_mode;
++	drm_mode_init(&mode, new_mode);
++
++	fmt_fourcc = dpu_encoder_get_drm_fmt(phys_enc);
++	if (phys_enc->split_role != ENC_ROLE_SOLO ||
++	    fmt_fourcc == DRM_FORMAT_YUV420) {
++		mode.hdisplay >>= 1;
++		mode.htotal >>= 1;
++		mode.hsync_start >>= 1;
++		mode.hsync_end >>= 1;
++		mode.hskew >>= 1;
++	}
++
++	drm_mode_to_intf_timing_params(phys_enc, &mode, &timing_params);
++
++	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++	phys_enc->hw_intf->ops.update_vsync_period(phys_enc->hw_intf,
++						   new_mode->vtotal);
++	spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++
++	programmable_fetch_config(phys_enc, &timing_params);
++
++	if (dpu_encoder_phys_vid_needs_single_flush(phys_enc) &&
++	    !dpu_encoder_phys_vid_is_master(phys_enc))
++		return;
++
++	ctl->ops.update_pending_flush_intf(ctl, phys_enc->hw_intf->idx);
++}
++
+ static void dpu_encoder_phys_vid_init_ops(struct dpu_encoder_phys_ops *ops)
+ {
+ 	ops->is_master = dpu_encoder_phys_vid_is_master;
+@@ -752,6 +795,7 @@
+ 	ops->needs_single_flush = dpu_encoder_phys_vid_needs_single_flush;
+ 	ops->get_line_count = dpu_encoder_phys_vid_get_line_count;
+ 	ops->get_frame_count = dpu_encoder_phys_vid_get_frame_count;
++	ops->update_vfp = dpu_encoder_phys_vid_update_vfp;
+ }
+ 
+ /**
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+@@ -272,6 +272,19 @@
+ 	}
+ }
+ 
++static void dpu_hw_intf_update_vsync_period(struct dpu_hw_intf *intf,
++		u32 vtotal)
++{
++	struct dpu_hw_blk_reg_map *c = &intf->hw;
++	u32 hsync_period;
++
++	hsync_period = DPU_REG_READ(c, INTF_HSYNC_CTL) >> 16;
++	if (WARN_ON_ONCE(!hsync_period || !vtotal))
++		return;
++
++	DPU_REG_WRITE(c, INTF_VSYNC_PERIOD_F0, vtotal * hsync_period);
++}
++
+ static void dpu_hw_intf_enable_timing_engine(
+ 		struct dpu_hw_intf *intf,
+ 		u8 enable)
+@@ -637,6 +650,7 @@
+ 	c->mdss_ver = mdss_rev;
+ 
+ 	c->ops.setup_timing_gen = dpu_hw_intf_setup_timing_engine;
++	c->ops.update_vsync_period = dpu_hw_intf_update_vsync_period;
+ 	c->ops.setup_prg_fetch  = dpu_hw_intf_setup_prg_fetch;
+ 	c->ops.get_status = dpu_hw_intf_get_status;
+ 	c->ops.enable_timing = dpu_hw_intf_enable_timing_engine;
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+@@ -82,6 +82,9 @@
+ 			const struct dpu_hw_intf_timing_params *p,
+ 			const struct msm_format *fmt);
+ 
++	void (*update_vsync_period)(struct dpu_hw_intf *intf,
++			u32 vtotal);
++
+ 	void (*setup_prg_fetch)(struct dpu_hw_intf *intf,
+ 			const struct dpu_hw_intf_prog_fetch *fetch);
+ 
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -462,6 +462,32 @@
+ 	return 0;
+ }
+ 
++static void dpu_kms_check_seamless_vfp(struct msm_kms *kms,
++				       struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *new_crtc_state;
++	struct drm_crtc_state *old_crtc_state;
++	struct drm_crtc *crtc;
++	int i;
++
++	for_each_oldnew_crtc_in_state(state, crtc, old_crtc_state, new_crtc_state, i)
++		dpu_crtc_check_seamless_vfp(state, old_crtc_state, new_crtc_state);
++}
++
++static bool dpu_kms_needs_sync_commit(struct msm_kms *kms,
++				      struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *new_crtc_state;
++	struct drm_crtc *crtc;
++	int i;
++
++	for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
++		if (to_dpu_crtc_state(new_crtc_state)->seamless_vfp_update)
++			return true;
++	}
++	return false;
++}
++
+ static void dpu_kms_flush_commit(struct msm_kms *kms, unsigned crtc_mask)
+ {
+ 	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
+@@ -524,6 +550,10 @@
+ 		trace_dpu_kms_wait_for_commit_done(DRMID(crtc));
+ 		ret = dpu_encoder_wait_for_commit_done(encoder);
+ 		if (ret && ret != -EWOULDBLOCK) {
++			struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
++
++			if (dpu_crtc->seamless_vfp_in_flight && !dpu_crtc->seamless_err)
++				dpu_crtc->seamless_err = ret;
+ 			DPU_ERROR("wait for commit done returned %d\n", ret);
+ 			break;
+ 		}
+@@ -1075,6 +1105,8 @@
+ 	.enable_commit   = dpu_kms_enable_commit,
+ 	.disable_commit  = dpu_kms_disable_commit,
+ 	.check_mode_changed = dpu_kms_check_mode_changed,
++	.check_seamless_vfp = dpu_kms_check_seamless_vfp,
++	.needs_sync_commit = dpu_kms_needs_sync_commit,
+ 	.flush_commit    = dpu_kms_flush_commit,
+ 	.wait_flush      = dpu_kms_wait_flush,
+ 	.complete_commit = dpu_kms_complete_commit,
+--- a/drivers/gpu/drm/msm/dsi/dsi.h
++++ b/drivers/gpu/drm/msm/dsi/dsi.h
+@@ -55,6 +55,15 @@
+ int msm_dsi_manager_register(struct msm_dsi *msm_dsi);
+ void msm_dsi_manager_unregister(struct msm_dsi *msm_dsi);
+ void msm_dsi_manager_tpg_enable(void);
++bool msm_dsi_manager_can_seamless_vfp(int id, unsigned int old_hz,
++				      unsigned int new_hz);
++int msm_dsi_manager_seamless_vfp_pre(int id, unsigned int old_hz,
++				     unsigned int new_hz);
++int msm_dsi_manager_seamless_vfp_stage(int id,
++				       const struct drm_display_mode *mode);
++void msm_dsi_manager_seamless_vfp_trigger(int id);
++void msm_dsi_manager_seamless_vfp_done(int id, unsigned int old_hz,
++				       unsigned int new_hz, int switch_err);
+ 
+ /* dsi host */
+ struct msm_dsi_host;
+@@ -121,6 +130,22 @@
+ int dsi_calc_clk_rate_6g(struct msm_dsi_host *msm_host, bool is_bonded_dsi);
+ void msm_dsi_host_snapshot(struct msm_disp_state *disp_state, struct mipi_dsi_host *host);
+ void msm_dsi_host_test_pattern_en(struct mipi_dsi_host *host);
++bool msm_dsi_host_can_seamless_vfp(struct mipi_dsi_host *host,
++				   unsigned int old_hz, unsigned int new_hz,
++				   bool check_panel_cb);
++int msm_dsi_host_seamless_vfp_pre(struct mipi_dsi_host *host,
++				  unsigned int old_hz, unsigned int new_hz);
++int msm_dsi_host_seamless_vfp_stage(struct mipi_dsi_host *host,
++				    const struct drm_display_mode *mode);
++void msm_dsi_host_seamless_vfp_trigger(struct mipi_dsi_host *host);
++void msm_dsi_host_seamless_vfp_clear_db(struct mipi_dsi_host *host);
++void msm_dsi_host_seamless_vfp_post(struct mipi_dsi_host *host,
++				    unsigned int old_hz, unsigned int new_hz,
++				    int switch_err);
++struct msm_dsi_dfps_ops;
++int msm_dsi_host_set_dfps_ops_internal(struct mipi_dsi_host *host,
++				       const struct msm_dsi_dfps_ops *ops,
++				       void *ctx);
+ struct drm_dsc_config *msm_dsi_host_get_dsc_config(struct mipi_dsi_host *host);
+ bool msm_dsi_host_is_wide_bus_enabled(struct mipi_dsi_host *host);
+ 
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -16,12 +16,14 @@
+ #include <linux/pm_opp.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/rwsem.h>
+ #include <linux/spinlock.h>
+ 
+ #include <video/mipi_display.h>
+ 
+ #include <drm/display/drm_dsc_helper.h>
+ #include <drm/drm_of.h>
++#include <drm/msm_dsi_dfps.h>
+ 
+ #include "dsi.h"
+ #include "dsi.xml.h"
+@@ -144,6 +146,9 @@
+ 	struct completion video_comp;
+ 	struct mutex dev_mutex;
+ 	struct mutex cmd_mutex;
++	struct rw_semaphore dfps_cb_sem;
++	const struct msm_dsi_dfps_ops *dfps_ops;
++	void *dfps_ctx;
+ 	spinlock_t intr_lock; /* Protect interrupt ctrl register */
+ 
+ 	u32 err_work_state;
+@@ -934,6 +939,10 @@
+ 
+ 	dsi_write(msm_host, REG_DSI_CTRL, data);
+ 
++	if (msm_host->cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
++	    msm_host->cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V2_5_0)
++		dsi_write(msm_host, REG_DSI_TIMING_DB_MODE, 0);
++
+ 	if (msm_host->cphy_mode)
+ 		dsi_write(msm_host, REG_DSI_CPHY_MODE_CTRL, BIT(0));
+ }
+@@ -2084,6 +2093,7 @@
+ 	init_completion(&msm_host->video_comp);
+ 	mutex_init(&msm_host->dev_mutex);
+ 	mutex_init(&msm_host->cmd_mutex);
++	init_rwsem(&msm_host->dfps_cb_sem);
+ 	spin_lock_init(&msm_host->intr_lock);
+ 
+ 	/* setup workqueue */
+@@ -2601,6 +2611,155 @@
+ 	return 0;
+ }
+ 
++bool msm_dsi_host_can_seamless_vfp(struct mipi_dsi_host *host,
++				   unsigned int old_hz, unsigned int new_hz,
++				   bool check_panel_cb)
++{
++	struct msm_dsi_host *msm_host;
++	bool ok = false;
++
++	if (!host)
++		return false;
++
++	msm_host = to_msm_dsi_host(host);
++	if (!msm_host->power_on || !msm_host->enabled)
++		return false;
++	if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO))
++		return false;
++	if (!msm_host->cfg_hnd ||
++	    msm_host->cfg_hnd->major != MSM_DSI_VER_MAJOR_6G ||
++	    msm_host->cfg_hnd->minor < MSM_DSI_6G_VER_MINOR_V2_5_0)
++		return false;
++
++	if (!check_panel_cb)
++		return true;
++
++	down_read(&msm_host->dfps_cb_sem);
++	if (msm_host->dfps_ops && msm_host->dfps_ops->can_seamless_vfp)
++		ok = msm_host->dfps_ops->can_seamless_vfp(msm_host->dfps_ctx,
++							  old_hz, new_hz);
++	up_read(&msm_host->dfps_cb_sem);
++
++	return ok;
++}
++
++int msm_dsi_host_seamless_vfp_pre(struct mipi_dsi_host *host,
++				  unsigned int old_hz, unsigned int new_hz)
++{
++	struct msm_dsi_host *msm_host;
++	int ret = 0;
++
++	if (!host)
++		return -ENODEV;
++
++	msm_host = to_msm_dsi_host(host);
++	down_read(&msm_host->dfps_cb_sem);
++	if (msm_host->dfps_ops && msm_host->dfps_ops->pre_vfp_switch)
++		ret = msm_host->dfps_ops->pre_vfp_switch(msm_host->dfps_ctx,
++							 old_hz, new_hz);
++	up_read(&msm_host->dfps_cb_sem);
++
++	return ret;
++}
++
++int msm_dsi_host_seamless_vfp_stage(struct mipi_dsi_host *host,
++				    const struct drm_display_mode *mode)
++{
++	struct msm_dsi_host *msm_host;
++	u32 total;
++
++	if (!host || !mode || !mode->vtotal || mode->vtotal > 0xffff)
++		return -EINVAL;
++
++	msm_host = to_msm_dsi_host(host);
++	mutex_lock(&msm_host->cmd_mutex);
++	if (!msm_host->power_on || !msm_host->enabled) {
++		mutex_unlock(&msm_host->cmd_mutex);
++		return -ENODEV;
++	}
++
++	if (msm_host->mode) {
++		drm_mode_copy(msm_host->mode, mode);
++	} else {
++		msm_host->mode = drm_mode_duplicate(msm_host->dev, mode);
++		if (!msm_host->mode) {
++			mutex_unlock(&msm_host->cmd_mutex);
++			return -ENOMEM;
++		}
++	}
++
++	dsi_write(msm_host, REG_DSI_TIMING_DB_MODE, 1);
++	(void)dsi_read(msm_host, REG_DSI_TIMING_DB_MODE);
++
++	total = dsi_read(msm_host, REG_DSI_TOTAL);
++	total &= ~DSI_TOTAL_V_TOTAL__MASK;
++	total |= DSI_TOTAL_V_TOTAL(mode->vtotal - 1);
++	dsi_write(msm_host, REG_DSI_TOTAL, total);
++	(void)dsi_read(msm_host, REG_DSI_TOTAL);
++
++	mutex_unlock(&msm_host->cmd_mutex);
++	return 0;
++}
++
++void msm_dsi_host_seamless_vfp_trigger(struct mipi_dsi_host *host)
++{
++	struct msm_dsi_host *msm_host;
++
++	if (!host)
++		return;
++
++	msm_host = to_msm_dsi_host(host);
++	dsi_write(msm_host, REG_DSI_TIMING_FLUSH, 1);
++	(void)dsi_read(msm_host, REG_DSI_TIMING_FLUSH);
++}
++
++void msm_dsi_host_seamless_vfp_clear_db(struct mipi_dsi_host *host)
++{
++	struct msm_dsi_host *msm_host;
++
++	if (!host)
++		return;
++
++	msm_host = to_msm_dsi_host(host);
++	mutex_lock(&msm_host->cmd_mutex);
++	if (msm_host->power_on) {
++		dsi_write(msm_host, REG_DSI_TIMING_DB_MODE, 0);
++		(void)dsi_read(msm_host, REG_DSI_TIMING_DB_MODE);
++	}
++	mutex_unlock(&msm_host->cmd_mutex);
++}
++
++void msm_dsi_host_seamless_vfp_post(struct mipi_dsi_host *host,
++				    unsigned int old_hz, unsigned int new_hz,
++				    int switch_err)
++{
++	struct msm_dsi_host *msm_host;
++
++	if (!host)
++		return;
++
++	msm_host = to_msm_dsi_host(host);
++	down_read(&msm_host->dfps_cb_sem);
++	if (msm_host->dfps_ops && msm_host->dfps_ops->post_vfp_switch)
++		msm_host->dfps_ops->post_vfp_switch(msm_host->dfps_ctx,
++						    old_hz, new_hz,
++						    switch_err);
++	up_read(&msm_host->dfps_cb_sem);
++}
++
++int msm_dsi_host_set_dfps_ops_internal(struct mipi_dsi_host *host,
++				       const struct msm_dsi_dfps_ops *ops,
++				       void *ctx)
++{
++	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
++
++	down_write(&msm_host->dfps_cb_sem);
++	msm_host->dfps_ops = ops;
++	msm_host->dfps_ctx = ctx;
++	up_write(&msm_host->dfps_cb_sem);
++	return 0;
++}
++
+ enum drm_mode_status msm_dsi_host_check_dsc(struct mipi_dsi_host *host,
+ 					    const struct drm_display_mode *mode)
+ {
+--- a/drivers/gpu/drm/msm/dsi/dsi_manager.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+@@ -3,7 +3,9 @@
+  * Copyright (c) 2015, The Linux Foundation. All rights reserved.
+  */
+ 
+-#include "drm/drm_bridge_connector.h"
++#include <linux/delay.h>
++#include <drm/drm_bridge_connector.h>
++#include <drm/msm_dsi_dfps.h>
+ 
+ #include "msm_kms.h"
+ #include "dsi.h"
+@@ -619,3 +621,161 @@
+ {
+ 	return msm_dsi->te_source;
+ }
++
++static bool dsi_mgr_is_msm_host(struct mipi_dsi_host *host)
++{
++	int i;
++
++	if (!host)
++		return false;
++	for (i = 0; i < DSI_MAX; i++) {
++		if (msm_dsim_glb.dsi[i] && msm_dsim_glb.dsi[i]->host == host)
++			return true;
++	}
++	return false;
++}
++
++int msm_dsi_host_register_dfps_ops(struct mipi_dsi_host *host,
++				   const struct msm_dsi_dfps_ops *ops,
++				   void *ctx)
++{
++	if (!dsi_mgr_is_msm_host(host))
++		return -EINVAL;
++	return msm_dsi_host_set_dfps_ops_internal(host, ops, ctx);
++}
++EXPORT_SYMBOL_GPL(msm_dsi_host_register_dfps_ops);
++
++void msm_dsi_host_unregister_dfps_ops(struct mipi_dsi_host *host)
++{
++	if (!dsi_mgr_is_msm_host(host))
++		return;
++	msm_dsi_host_set_dfps_ops_internal(host, NULL, NULL);
++}
++EXPORT_SYMBOL_GPL(msm_dsi_host_unregister_dfps_ops);
++
++bool msm_dsi_manager_can_seamless_vfp(int id, unsigned int old_hz,
++				      unsigned int new_hz)
++{
++	struct msm_dsi *msm_dsi;
++	struct msm_dsi *other_dsi;
++
++	if (id < 0 || id >= DSI_MAX)
++		return false;
++
++	msm_dsi = dsi_mgr_get_dsi(id);
++	if (!msm_dsi || !msm_dsi->host)
++		return false;
++
++	if (!msm_dsi_host_can_seamless_vfp(msm_dsi->host, old_hz, new_hz, true))
++		return false;
++
++	if (IS_BONDED_DSI()) {
++		other_dsi = dsi_mgr_get_other_dsi(id);
++		if (!other_dsi || !other_dsi->host)
++			return false;
++		if (!msm_dsi_host_can_seamless_vfp(other_dsi->host, old_hz,
++						   new_hz, false))
++			return false;
++	}
++
++	return true;
++}
++
++int msm_dsi_manager_seamless_vfp_pre(int id, unsigned int old_hz,
++				     unsigned int new_hz)
++{
++	struct msm_dsi *msm_dsi;
++
++	if (id < 0 || id >= DSI_MAX)
++		return -EINVAL;
++
++	msm_dsi = dsi_mgr_get_dsi(id);
++	if (!msm_dsi || !msm_dsi->host)
++		return -ENODEV;
++
++	return msm_dsi_host_seamless_vfp_pre(msm_dsi->host, old_hz, new_hz);
++}
++
++int msm_dsi_manager_seamless_vfp_stage(int id,
++				       const struct drm_display_mode *mode)
++{
++	struct msm_dsi *dsi0 = dsi_mgr_get_dsi(DSI_0);
++	struct msm_dsi *dsi1 = dsi_mgr_get_dsi(DSI_1);
++	struct msm_dsi *msm_dsi;
++	int ret;
++
++	if (id < 0 || id >= DSI_MAX)
++		return -EINVAL;
++
++	if (IS_BONDED_DSI()) {
++		if (!dsi0 || !dsi0->host || !dsi1 || !dsi1->host)
++			return -ENODEV;
++		/* Always lock/stage in ascending DSI_0 -> DSI_1 order */
++		ret = msm_dsi_host_seamless_vfp_stage(dsi0->host, mode);
++		if (ret)
++			return ret;
++		ret = msm_dsi_host_seamless_vfp_stage(dsi1->host, mode);
++		if (ret) {
++			msm_dsi_host_seamless_vfp_clear_db(dsi0->host);
++			return ret;
++		}
++		return 0;
++	}
++
++	msm_dsi = dsi_mgr_get_dsi(id);
++	if (!msm_dsi || !msm_dsi->host)
++		return -ENODEV;
++	return msm_dsi_host_seamless_vfp_stage(msm_dsi->host, mode);
++}
++
++void msm_dsi_manager_seamless_vfp_trigger(int id)
++{
++	struct msm_dsi *dsi0 = dsi_mgr_get_dsi(DSI_0);
++	struct msm_dsi *dsi1 = dsi_mgr_get_dsi(DSI_1);
++	struct msm_dsi *msm_dsi;
++
++	if (id < 0 || id >= DSI_MAX)
++		return;
++
++	if (IS_BONDED_DSI()) {
++		if (dsi0 && dsi0->host)
++			msm_dsi_host_seamless_vfp_trigger(dsi0->host);
++		if (dsi1 && dsi1->host)
++			msm_dsi_host_seamless_vfp_trigger(dsi1->host);
++		return;
++	}
++
++	msm_dsi = dsi_mgr_get_dsi(id);
++	if (msm_dsi && msm_dsi->host)
++		msm_dsi_host_seamless_vfp_trigger(msm_dsi->host);
++}
++
++void msm_dsi_manager_seamless_vfp_done(int id, unsigned int old_hz,
++				       unsigned int new_hz, int switch_err)
++{
++	struct msm_dsi *dsi0 = dsi_mgr_get_dsi(DSI_0);
++	struct msm_dsi *dsi1 = dsi_mgr_get_dsi(DSI_1);
++	struct msm_dsi *msm_dsi;
++
++	if (id < 0 || id >= DSI_MAX)
++		return;
++
++	if (!switch_err)
++		usleep_range(2000, 2010);
++
++	if (IS_BONDED_DSI()) {
++		if (dsi0 && dsi0->host)
++			msm_dsi_host_seamless_vfp_clear_db(dsi0->host);
++		if (dsi1 && dsi1->host)
++			msm_dsi_host_seamless_vfp_clear_db(dsi1->host);
++	} else {
++		msm_dsi = dsi_mgr_get_dsi(id);
++		if (msm_dsi && msm_dsi->host)
++			msm_dsi_host_seamless_vfp_clear_db(msm_dsi->host);
++	}
++
++	msm_dsi = dsi_mgr_get_dsi(id);
++	if (msm_dsi && msm_dsi->host)
++		msm_dsi_host_seamless_vfp_post(msm_dsi->host, old_hz, new_hz,
++					       switch_err);
++}
+--- a/drivers/gpu/drm/msm/msm_atomic.c
++++ b/drivers/gpu/drm/msm/msm_atomic.c
+@@ -5,6 +5,8 @@
+  */
+ 
+ #include <drm/drm_atomic_uapi.h>
++#include <drm/drm_blend.h>
++#include <drm/drm_self_refresh_helper.h>
+ #include <drm/drm_vblank.h>
+ 
+ #include "msm_atomic_trace.h"
+@@ -139,6 +141,8 @@
+ static bool can_do_async(struct drm_atomic_commit *state,
+ 		struct drm_crtc **async_crtc)
+ {
++	struct msm_drm_private *priv = state->dev->dev_private;
++	struct msm_kms *kms = priv ? priv->kms : NULL;
+ 	struct drm_connector_state *connector_state;
+ 	struct drm_connector *connector;
+ 	struct drm_crtc_state *crtc_state;
+@@ -148,6 +152,10 @@
+ 	if (!(state->legacy_cursor_update || state->async_update))
+ 		return false;
+ 
++	if (kms && kms->funcs && kms->funcs->needs_sync_commit &&
++	    kms->funcs->needs_sync_commit(kms, state))
++		return false;
++
+ 	/* any connector change, means slow path: */
+ 	for_each_new_connector_in_state(state, connector, connector_state, i)
+ 		return false;
+@@ -207,7 +215,31 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	return drm_atomic_helper_check(dev, state);
++	ret = drm_atomic_helper_check_modeset(dev, state);
++	if (ret)
++		return ret;
++
++	if (kms && kms->funcs && kms->funcs->check_seamless_vfp)
++		kms->funcs->check_seamless_vfp(kms, state);
++
++	if (dev->mode_config.normalize_zpos) {
++		ret = drm_atomic_normalize_zpos(dev, state);
++		if (ret)
++			return ret;
++	}
++
++	ret = drm_atomic_helper_check_planes(dev, state);
++	if (ret)
++		return ret;
++
++	if (state->legacy_cursor_update &&
++	    !(kms && kms->funcs && kms->funcs->needs_sync_commit &&
++	      kms->funcs->needs_sync_commit(kms, state)))
++		state->async_update = !drm_atomic_helper_async_check(dev, state);
++
++	drm_self_refresh_helper_alter_state(state);
++
++	return 0;
+ }
+ 
+ void msm_atomic_commit_tail(struct drm_atomic_commit *state)
+--- a/drivers/gpu/drm/msm/msm_kms.h
++++ b/drivers/gpu/drm/msm/msm_kms.h
+@@ -68,6 +68,10 @@
+ 	 */
+ 	int (*check_mode_changed)(struct msm_kms *kms, struct drm_atomic_commit *state);
+ 
++	void (*check_seamless_vfp)(struct msm_kms *kms, struct drm_atomic_commit *state);
++
++	bool (*needs_sync_commit)(struct msm_kms *kms, struct drm_atomic_commit *state);
++
+ 	/**
+ 	 * Prepare for atomic commit.  This is called after any previous
+ 	 * (async or otherwise) commit has completed.
+--- a/drivers/gpu/drm/msm/registers/display/dsi.xml
++++ b/drivers/gpu/drm/msm/registers/display/dsi.xml
+@@ -362,6 +362,8 @@
+ 		<bitfield name="COUNT" low="16" high="23" type="uint"/>
+ 		<bitfield name="CLR" pos="0" type="boolean"/>
+ 	</reg32>
++	<reg32 offset="0x001e0" name="TIMING_FLUSH"/>
++	<reg32 offset="0x001e4" name="TIMING_DB_MODE"/>
+ 	<reg32 offset="0x001f0" name="VERSION">
+ 		<bitfield name="MAJOR" low="24" high="31" type="uint"/>
+ 	</reg32>
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36523.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36523.c
+@@ -14,6 +14,7 @@
+ #include <linux/of.h>
+ #include <linux/of_graph.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/wait.h>
+ 
+ #include <video/mipi_display.h>
+ 
+@@ -25,9 +26,16 @@
+ #include <drm/drm_modes.h>
+ #include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
++#include <drm/msm_dsi_dfps.h>
+ 
+ #define DSI_NUM_MIN 1
+ 
++enum y700_dfps_state {
++	Y700_DFPS_IDLE = 0,
++	Y700_DFPS_SWITCHING,
++	Y700_DFPS_UNKNOWN,
++};
++
+ struct panel_info {
+ 	struct drm_panel panel;
+ 	struct drm_connector *connector;
+@@ -41,6 +49,8 @@
+ 	struct regulator *vddio;
+ 
+ 	struct mutex state_lock;
++	wait_queue_head_t dfps_wq;
++	enum y700_dfps_state dfps_state;
+ 	bool prepared;
+ 	u8 cabc_mode;
+ 	bool hbm_enabled;
+@@ -583,7 +593,7 @@
+ 	return 0;
+ }
+ 
+-/* Stock Lenovo TB320FC 144Hz TDDI display+touch initialization overrides. */
++/* Stock Lenovo TB320FC 410.4 kHz unified DFPS display+touch initialization commands. */
+ static const struct nt36523_cmd y700_144hz_power_on_cmds[] = {
+ 	{ .type = 0x39, .data = { 0xff, 0x10 }, .len = 2, .wait_ms = 0 },
+ 	{ .type = 0x39, .data = { 0xb2, 0x80 }, .len = 2, .wait_ms = 0 },
+@@ -596,6 +606,27 @@
+ 	{ .type = 0x39, .data = { 0xff, 0x10 }, .len = 2, .wait_ms = 0 },
+ };
+ 
++static bool y700_dfps_busy_locked(const struct panel_info *pinfo)
++{
++	return pinfo->dfps_state == Y700_DFPS_SWITCHING;
++}
++
++static int y700_lock_state_wait_dfps(struct panel_info *pinfo)
++{
++	int ret;
++
++	for (;;) {
++		ret = wait_event_interruptible(pinfo->dfps_wq,
++					       !y700_dfps_busy_locked(pinfo));
++		if (ret)
++			return ret;
++		mutex_lock(&pinfo->state_lock);
++		if (!y700_dfps_busy_locked(pinfo))
++			return 0;
++		mutex_unlock(&pinfo->state_lock);
++	}
++}
++
+ static unsigned int y700_active_vrefresh(struct panel_info *pinfo)
+ {
+ 	struct drm_connector *conn = pinfo->connector;
+@@ -621,32 +652,31 @@
+ 	size_t n = ARRAY_SIZE(y700_on_cmds);
+ 	int ret;
+ 
+-	if (vrefresh >= 140) {
+-		/*
+-		 * Send base init up through 0x92, swap 0xb2/0xb3 to the stock
+-		 * 144Hz TDDI touch-compatible settings (0xb2=0x80, 0xb3=0x12),
+-		 * finish display-on, then enable 144Hz finger touch (0x27/0x78=0x80).
+-		 */
+-		ret = y700_run_cmds(pinfo, y700_on_cmds, n - 6);
+-		if (ret)
+-			return ret;
+-		ret = y700_run_cmds(pinfo, y700_144hz_power_on_cmds,
+-				    ARRAY_SIZE(y700_144hz_power_on_cmds));
+-		if (ret)
+-			return ret;
+-		ret = y700_run_cmds(pinfo, &y700_on_cmds[n - 4], 4);
+-		if (ret)
+-			return ret;
+-		ret = y700_run_cmds(pinfo, y700_144hz_enable_touch_cmds,
+-				    ARRAY_SIZE(y700_144hz_enable_touch_cmds));
+-		if (!ret)
+-			dev_info(pinfo->panel.dev,
+-				 "Y700 NT36523N initialized for %u Hz (144Hz touch mode)\n",
+-				 vrefresh);
++	/*
++	 * All 4 Y700 DFPS modes (48/60/120/144 Hz) share the 144 Hz burst-mode
++	 * DSI line rate (410.4 kHz, 686.6 MHz C-PHY symbol clock). NT36523N TDDI
++	 * requires 0xb3=0x12 + 0x27/0x78=0x80 to match this 410.4 kHz line clock
++	 * so the touch MCU stays locked without WDT across all 4 VFP rates.
++	 */
++	ret = y700_run_cmds(pinfo, y700_on_cmds, n - 6);
++	if (ret)
+ 		return ret;
++	ret = y700_run_cmds(pinfo, y700_144hz_power_on_cmds,
++			    ARRAY_SIZE(y700_144hz_power_on_cmds));
++	if (ret)
++		return ret;
++	ret = y700_run_cmds(pinfo, &y700_on_cmds[n - 4], 4);
++	if (ret)
++		return ret;
++	ret = y700_run_cmds(pinfo, y700_144hz_enable_touch_cmds,
++			    ARRAY_SIZE(y700_144hz_enable_touch_cmds));
++	if (!ret) {
++		pinfo->dfps_state = Y700_DFPS_IDLE;
++		dev_info(pinfo->panel.dev,
++			 "Y700 NT36523N initialized for %u Hz (410kHz unified DFPS mode)\n",
++			 vrefresh);
+ 	}
+-
+-	return y700_run_cmds(pinfo, y700_on_cmds, n);
++	return ret;
+ }
+ 
+ static int y700_off_sequence(struct panel_info *pinfo)
+@@ -756,7 +786,9 @@
+ 			return -EINVAL;
+ 	}
+ 
+-	mutex_lock(&pinfo->state_lock);
++	ret = y700_lock_state_wait_dfps(pinfo);
++	if (ret)
++		return ret;
+ 	if (pinfo->prepared) {
+ 		u8 prev = pinfo->cabc_mode;
+ 
+@@ -800,7 +832,9 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	mutex_lock(&pinfo->state_lock);
++	ret = y700_lock_state_wait_dfps(pinfo);
++	if (ret)
++		return ret;
+ 	if (pinfo->prepared) {
+ 		bool prev = pinfo->hbm_enabled;
+ 
+@@ -817,6 +851,63 @@
+ 	return ret ? ret : count;
+ }
+ 
++static bool y700_can_seamless_vfp(void *ctx, unsigned int old_hz,
++				  unsigned int new_hz)
++{
++	struct panel_info *pinfo = ctx;
++	bool ok;
++
++	mutex_lock(&pinfo->state_lock);
++	ok = pinfo->prepared && pinfo->dfps_state == Y700_DFPS_IDLE;
++	mutex_unlock(&pinfo->state_lock);
++
++	return ok;
++}
++
++static int y700_pre_vfp_switch(void *ctx, unsigned int old_hz,
++			       unsigned int new_hz)
++{
++	struct panel_info *pinfo = ctx;
++
++	mutex_lock(&pinfo->state_lock);
++	if (!pinfo->prepared || pinfo->dfps_state != Y700_DFPS_IDLE) {
++		mutex_unlock(&pinfo->state_lock);
++		return -EINVAL;
++	}
++	pinfo->dfps_state = Y700_DFPS_SWITCHING;
++	mutex_unlock(&pinfo->state_lock);
++
++	return 0;
++}
++
++static int y700_post_vfp_switch(void *ctx, unsigned int old_hz,
++				unsigned int new_hz, int switch_err)
++{
++	struct panel_info *pinfo = ctx;
++
++	mutex_lock(&pinfo->state_lock);
++	if (!pinfo->prepared) {
++		pinfo->dfps_state = Y700_DFPS_IDLE;
++	} else if (switch_err) {
++		pinfo->dfps_state = Y700_DFPS_UNKNOWN;
++	} else {
++		pinfo->dfps_state = Y700_DFPS_IDLE;
++		dev_info(pinfo->panel.dev,
++			 "Y700 seamless VFP %u -> %u Hz complete\n",
++			 old_hz, new_hz);
++	}
++	wake_up_all(&pinfo->dfps_wq);
++	mutex_unlock(&pinfo->state_lock);
++
++	return 0;
++}
++
++static const struct msm_dsi_dfps_ops y700_dfps_ops = {
++	.can_seamless_vfp = y700_can_seamless_vfp,
++	.pre_vfp_switch = y700_pre_vfp_switch,
++	.post_vfp_switch = y700_post_vfp_switch,
++};
++
+ static DEVICE_ATTR_RW(cabc_mode);
+ static DEVICE_ATTR_RW(hbm);
+ 
+@@ -1671,50 +1762,55 @@
+ 	.block_pred_enable = true,
+ };
+ 
++/*
++ * Constant 144 Hz burst-mode pixel clock (829829 kHz) across all 4 refresh
++ * rates so 144 <-> 120 <-> 60 <-> 48 Hz switches vary ONLY VFP (zero PLL
++ * re-lock, zero panel reset, zero black screen, and zero NT36523N touch WDT
++ * since VFP <= 5730 lines stays strictly inside the TDDI VSYNC watchdog limit).
++ */
++#define Y700_DFPS_CLOCK_KHZ \
++	(((800 + 137 + 20 + 54) * 2 * (2560 + 30 + 4 + 256) * 144 + 500) / 1000)
++
+ static const struct drm_display_mode y700_modes[] = {
+ 	{
+-		/* 120 Hz default preferred mode (stock timing@0) */
+-		.clock = (800 + 137 + 20 + 54) * 2 *
+-			 (2560 + 30 + 4 + 256) * 120 / 1000,
++		/* 120 Hz default preferred mode (vfp=600, vtotal=3420 @ 144 Hz clock) */
++		.clock = Y700_DFPS_CLOCK_KHZ,
+ 		.hdisplay = 800 * 2,
+ 		.hsync_start = (800 + 137) * 2,
+ 		.hsync_end = (800 + 137 + 20) * 2,
+ 		.htotal = (800 + 137 + 20 + 54) * 2,
+ 		.vdisplay = 2560,
+-		.vsync_start = 2560 + 30,
+-		.vsync_end = 2560 + 30 + 4,
+-		.vtotal = 2560 + 30 + 4 + 256,
++		.vsync_start = 2560 + 600,
++		.vsync_end = 2560 + 600 + 4,
++		.vtotal = 2560 + 600 + 4 + 256,
+ 	},
+ 	{
+-		/* 60 Hz DFPS VFP porch extension (same pixel clock as 120 Hz) */
+-		.clock = (800 + 137 + 20 + 54) * 2 *
+-			 (2560 + 30 + 4 + 256) * 120 / 1000,
++		/* 60 Hz DFPS VFP porch extension (vfp=4020, vtotal=6840 @ 144 Hz clock) */
++		.clock = Y700_DFPS_CLOCK_KHZ,
+ 		.hdisplay = 800 * 2,
+ 		.hsync_start = (800 + 137) * 2,
+ 		.hsync_end = (800 + 137 + 20) * 2,
+ 		.htotal = (800 + 137 + 20 + 54) * 2,
+ 		.vdisplay = 2560,
+-		.vsync_start = 2560 + 2880,
+-		.vsync_end = 2560 + 2880 + 4,
+-		.vtotal = 2560 + 2880 + 4 + 256,
++		.vsync_start = 2560 + 4020,
++		.vsync_end = 2560 + 4020 + 4,
++		.vtotal = 2560 + 4020 + 4 + 256,
+ 	},
+ 	{
+-		/* 30 Hz ultra-low-power reading mode (stock DFPS VFP extension, same clock as 120 Hz) */
+-		.clock = (800 + 137 + 20 + 54) * 2 *
+-			 (2560 + 30 + 4 + 256) * 120 / 1000,
++		/* 48 Hz low-power / 24fps cinema mode (vfp=5730, vtotal=8550 @ 144 Hz clock) */
++		.clock = Y700_DFPS_CLOCK_KHZ,
+ 		.hdisplay = 800 * 2,
+ 		.hsync_start = (800 + 137) * 2,
+ 		.hsync_end = (800 + 137 + 20) * 2,
+ 		.htotal = (800 + 137 + 20 + 54) * 2,
+ 		.vdisplay = 2560,
+-		.vsync_start = 2560 + 8580,
+-		.vsync_end = 2560 + 8580 + 4,
+-		.vtotal = 2560 + 8580 + 4 + 256,
++		.vsync_start = 2560 + 5730,
++		.vsync_end = 2560 + 5730 + 4,
++		.vtotal = 2560 + 5730 + 4 + 256,
+ 	},
+ 	{
+-		/* 144 Hz high refresh mode */
+-		.clock = (800 + 137 + 20 + 54) * 2 *
+-			 (2560 + 30 + 4 + 256) * 144 / 1000,
++		/* 144 Hz high refresh mode (vfp=30, vtotal=2850 @ 144 Hz clock) */
++		.clock = Y700_DFPS_CLOCK_KHZ,
+ 		.hdisplay = 800 * 2,
+ 		.hsync_start = (800 + 137) * 2,
+ 		.hsync_end = (800 + 137 + 20) * 2,
+@@ -1954,6 +2050,8 @@
+ 		mutex_lock(&pinfo->state_lock);
+ 		was_prepared = pinfo->prepared;
+ 		pinfo->prepared = false;
++		pinfo->dfps_state = Y700_DFPS_IDLE;
++		wake_up_all(&pinfo->dfps_wq);
+ 		mutex_unlock(&pinfo->state_lock);
+ 	}
+ 
+@@ -1991,6 +2089,8 @@
+ 	if (pinfo->desc->has_y700_reset) {
+ 		mutex_lock(&pinfo->state_lock);
+ 		pinfo->prepared = false;
++		pinfo->dfps_state = Y700_DFPS_IDLE;
++		wake_up_all(&pinfo->dfps_wq);
+ 		mutex_unlock(&pinfo->state_lock);
+ 	}
+ 
+@@ -2012,6 +2112,9 @@
+ {
+ 	struct panel_info *pinfo = mipi_dsi_get_drvdata(dsi);
+ 
++	if (pinfo->desc && pinfo->desc->has_y700_reset)
++		msm_dsi_host_unregister_dfps_ops(dsi->host);
++
+ 	drm_panel_remove(&pinfo->panel);
+ }
+ 
+@@ -2133,6 +2236,8 @@
+ 		return PTR_ERR(pinfo);
+ 
+ 	mutex_init(&pinfo->state_lock);
++	init_waitqueue_head(&pinfo->dfps_wq);
++	pinfo->dfps_state = Y700_DFPS_IDLE;
+ 
+ 	pinfo->vddio = devm_regulator_get(dev, "vddio");
+ 	if (IS_ERR(pinfo->vddio))
+@@ -2210,6 +2315,9 @@
+ 		ret = devm_device_add_group(dev, &y700_panel_attr_group);
+ 		if (ret)
+ 			dev_warn(dev, "failed to create panel sysfs attributes: %d\n", ret);
++		ret = msm_dsi_host_register_dfps_ops(dsi->host, &y700_dfps_ops, pinfo);
++		if (ret)
++			dev_warn(dev, "failed to register MSM DSI DFPS ops: %d\n", ret);
+ 	}
+ 
+ 	return 0;

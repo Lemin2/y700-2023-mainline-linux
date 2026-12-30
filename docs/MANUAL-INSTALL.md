@@ -107,20 +107,21 @@ Bind-mount `/dev`, `/proc`, `/sys` and chroot (or use `systemd-nspawn`):
    ```
    With `configs/y700-asphalt.defconfig`, `ufs-qcom` and `ext4` are already built-in (`=y`).
 
-### 3.3 Build the 8 Upstream Userspace Patches (7 Projects)
+### 3.3 Build the 9 Upstream Userspace Patches (7 Projects)
 
 The system boots without these patches, though the corresponding features below will be missing or degraded. Fetch and build whichever ones you need (see [patches/userspace/README.md](../patches/userspace/README.md)):
 
 | Patch | Upstream Project | Purpose |
 |---|---|---|
 | `0001` | PipeWire | Dynamic 4-way camera orientation matching display rotation |
-| `0002` | `iio-sensor-proxy` | Fix SSC probe race before D-Bus name registration |
-| `0003` | `iio-sensor-proxy` | 500 ms orientation debounce for smooth auto-rotation |
+| `0002` | `iio-sensor-proxy` `3.9` | Fix SSC probe race before D-Bus name registration (included in `0009`) |
+| `0003` | `iio-sensor-proxy` `3.9` | 500 ms orientation debounce for smooth auto-rotation (included in `0009`) |
 | `0004` | Linaro `audioreach-topology` | USB-C DisplayPort audio topology (requires matching ALSA UCM2, not bundled here) |
 | `0005` | `libcamera` 0.7.0 | Triple-sensor support and GPU SoftISP AWB/CCM/AGC tuning |
 | `0006` | `qcom-va-driver` (`libva-v4l2`) | Coherent big-core surface copy and bitstream fast-path for 4K60/8K30 browser VA-API |
 | `0007` | MangoHud `v0.8.4` | Adreno `msm_dpu` fdinfo/devfreq telemetry, SM8475 thermal hwmon, and `qcom-battmgr-bat` battery stats |
 | `0008` | `tb322fc-archlinux` (`tb322fc-hall-lid`) | `SW_TABLET_MODE=1` for auto-rotation with mice/keyboards attached, plus 250 ms Hall debounce across `s2idle` resume |
+| `0009` | `iio-sensor-proxy` `3.9` | Cumulative patch over vanilla `3.9` (includes `0002` + `0003`): eliminates empty compass D-Bus spam, fixes `GList` leak, and adds `MAX(1.0 lux, 2.5%)` ALS deadband |
 
 ### 3.4 Recommended Runtime Config
 

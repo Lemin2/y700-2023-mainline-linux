@@ -104,6 +104,7 @@ ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x17cb", ATTR{device}=="0
 | `0008` | UFS / `qcom_battmgr` | UFS `850 MHz` OPP、休眠挂起修复、USB 插电唤醒 |
 | `0009` | Adreno 730 (`drm/msm`) | `900 MHz` OPP、UBWC 恢复、GMU HFI 中断与故障死锁修复 |
 | `0010` | `wl2864c` / `fsa4480` | 摄像头稳压器与 Type-C 音频开关休眠 PM |
+| `0011` | `drm/msm` / `panel-novatek-nt36523` | `48 / 60 / 120 / 144 Hz` 零黑屏 DFPS VFP 无缝刷新率切换 |
 | [短边 USB-C 与小鸡 G8](SHORT-EDGE-USB-AND-G8-FIX.zh-CN.md) | 双口 USB 2.0 / `SC2150` | `TLMM GPIO 88` 切换与 `GPIO 28/29` 接管原理（自动守护进程不在本仓） |
 
 完整桌面环境的演示与更新记录见 [codecodev.com/y700-ubuntu/](https://codecodev.com/y700-ubuntu/?from=gh_docs_zh)。

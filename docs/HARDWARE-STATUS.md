@@ -1,7 +1,7 @@
 # Hardware Status — Lenovo Legion Y700 (2023 / `TB320FC`)
 
 - **Device**: Lenovo Legion Y700 2nd Gen (2023), `TB320FC`, codename `asphalt` (`SM8475` / Snapdragon 8+ Gen 1)
-- **Kernel**: Official Linux `7.3.11` + `patches/kernel/0001–0010` (`configs/y700-asphalt.defconfig`)
+- **Kernel**: Official Linux `7.3.11` + `patches/kernel/0001–0011` (`configs/y700-asphalt.defconfig`)
 - **Test OS**: Ubuntu 26.04.1 LTS ARM64, GNOME 50.1 Wayland, Mesa `26.2.4` Turnip
 
 The **Requires** column below explicitly separates what comes directly from this kernel tree from what needs vendor firmware, companion patches in `patches/userspace/`, or external desktop services maintained outside this repository.
@@ -10,7 +10,7 @@ The **Requires** column below explicitly separates what comes directly from this
 
 | Subsystem | Status | Driver / Stack | Requires | Notes |
 |---|---|---|---|---|
-| Display (2560×1600) | ✅ Working | `panel-novatek-nt36523`, `ktz8866`, `msm` DPU | Kernel + DTS | 30 / 60 / 120 / 144 Hz modes, hardware CABC/HBM, DRM 3×3 CTM color matrix |
+| Display (2560×1600) | ✅ Working | `panel-novatek-nt36523`, `ktz8866`, `msm` DPU | Kernel + DTS | Seamless zero-black-screen DFPS VFP switching across 48 / 60 / 120 / 144 Hz (patch `0011`), hardware CABC/HBM, DRM 3×3 CTM color matrix |
 | Multi-Touch | ✅ Working | `novatek-nt36523n-spi` | Kernel + touch firmware | Syncs with refresh-rate changes; wake packet sequence hardened across suspend |
 | Active Stylus | 🟡 Untested | `novatek-nt36523n-spi` (`pen_enable`) | Kernel + touch firmware | SPI protocol (`0x7b 0x01`), 4096 pressure, ±60° tilt, hover, 2 side buttons implemented; no physical pen test yet |
 | GPU (Adreno 730) | ✅ Working | `msm` + Mesa `26.2.4` Turnip / Freedreno | Kernel + ZAP firmware + Mesa | Vulkan 1.4 / GLES 3.2 up to 900 MHz (`TURBO_L1`); patch `0009` fixes UBWC restore, GMU HFI IRQ bit-stealing, and SMMU fault AB-BA deadlock; global `TU_DEBUG=flushall` no longer needed on Mesa 26.2.4 |
@@ -28,7 +28,7 @@ The **Requires** column below explicitly separates what comes directly from this
 | Long-Edge USB-C, DP & MicroSD | ✅ Working | PMIC GLINK UCSI, `typec_displayport`, `sdhc_2` | Kernel + ADSP firmware | 10 Gbps USB 3 dock, DisplayPort Alt-Mode, USB gadget NCM, MicroSD slot |
 | Short-Edge USB 2.0 & GameSir G8 | 🟡 Requires userspace switch | `f100000.pinctrl` (`GPIO 88`, `28`, `29`) + `eusb2_repeater@4f` | Kernel exposes GPIO/I2C; automation lives in external daemon (`y700-usb-autorole`) | Short-edge USB 2.0 requires toggling `TLMM GPIO 88`; GameSir G8 `SC2150` rescue documented in [SHORT-EDGE-USB-AND-G8-FIX.md](SHORT-EDGE-USB-AND-G8-FIX.md) |
 | Charging & PMIC Bypass | ✅ Working | `qcom_battmgr` | Kernel + ADSP firmware (policy UI/daemon is external) | PD PPS fast charge, hardware `inhibit-charge` (0 mA) and `force-discharge` exposed via `power_supply` sysfs |
-| SLPI Sensors & CDSP | ✅ Working | `slpi`/`cdsp` + `libssc` + `hexagonrpcd` | Kernel + DSP firmware (+ userspace `0002`/`0003` for auto-rotate, `0008` for Hall lid/`SW_TABLET_MODE`) | 5 SLPI sensors, Hall switch, Hexagon 790 CDSP FastRPC (`8 MiB VTCM`); Cemuhook DSU gyro bridge is an external service |
+| SLPI Sensors & CDSP | ✅ Working | `slpi`/`cdsp` + `libssc` + `hexagonrpcd` | Kernel + DSP firmware (+ userspace `0009` cumulative for auto-rotate/ALS, `0008` for Hall lid/`SW_TABLET_MODE`) | 5 SLPI sensors, Hall switch, Hexagon 790 CDSP FastRPC (`8 MiB VTCM`); Cemuhook DSU gyro bridge is an external service |
 | Board Thermals & TRNG | ✅ Working | `pmk8350_adc_tm` + `qcom-rng` | Kernel + DTS | 8 board thermal zones + `/dev/hwrng` |
 
 ## Known Hardware & Firmware Limits

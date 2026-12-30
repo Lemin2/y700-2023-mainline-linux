@@ -6,7 +6,7 @@
 [![SoC](https://img.shields.io/badge/SoC-SM8475%20%2F%20asphalt-6e56cf.svg)](arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts)
 [![License](https://img.shields.io/badge/License-GPL--2.0-orange.svg)](LICENSE)
 
-面向**联想拯救者 Y700 二代（2023 款，`TB320FC` / `asphalt` / 骁龙 8+ Gen 1 `SM8475`）**的官方主线 **Linux 7.3.11** 移植仓库，包含完整设备树、10 组按子系统拆分的内核补丁、实机验证的 `defconfig`，以及 8 个需要修改上游源码的用户态补丁。
+面向**联想拯救者 Y700 二代（2023 款，`TB320FC` / `asphalt` / 骁龙 8+ Gen 1 `SM8475`）**的官方主线 **Linux 7.3.11** 移植仓库，包含完整设备树、11 组按子系统拆分的内核补丁、实机验证的 `defconfig`，以及 9 个需要修改上游源码的用户态补丁。
 
 在消费级高通平板上做主线 Linux，真正的分水岭不在“点亮屏幕”，而在把显示时序、存储与 GPU 频点、TrustZone 安全域下的视频编解码、AOP 深度休眠和双口供电逻辑全部拉齐到可长期日用的状态。我平时在这台平板上以 ARM64 Ubuntu 26.04.1 LTS（GNOME 50 Wayland）作为主力环境，这个仓库沉淀的正是其中的**内核与硬件驱动底座**——配合从本机提取的闭源固件、标准根文件系统与匹配的 Header v4 启动镜像，**基于本仓即可从源码构建并正常启动原生 Linux 桌面**。
 
@@ -22,26 +22,26 @@
 
 | 内容 | 路径 |
 |---|---|
-| 基于官方 Linux 7.3.11 的 10 组内核补丁 | [patches/kernel/](patches/kernel/)（顺序见 [series](patches/kernel/series)） |
+| 基于官方 Linux 7.3.11 的 11 组内核补丁 | [patches/kernel/](patches/kernel/)（顺序见 [series](patches/kernel/series)） |
 | Y700 二代完整设备树参考 | [sm8475-lenovo-asphalt.dts](arch/arm64/boot/dts/qcom/sm8475-lenovo-asphalt.dts) |
 | 实机在用的内核配置 | [configs/y700-asphalt.defconfig](configs/y700-asphalt.defconfig)（增量参考见 `y700-asphalt.fragment`） |
-| 8 个上游用户态补丁（对应 7 个项目） | [patches/userspace/](patches/userspace/) |
+| 9 个上游用户态补丁（对应 7 个项目） | [patches/userspace/](patches/userspace/) |
 | 下载源码、打补丁和交叉编译脚本 | [scripts/](scripts/) |
 | 安装步骤、排查记录和调优笔记 | [docs/](docs/) |
 
 内核源码由构建脚本直接从 kernel.org 拉取并校验 SHA-256，不需要另找厂商内核。构建时用的是补丁打进内核树里的 DTS，根目录下的独立 `.dts` 文件用于直接查阅，修改它不会自动同步到已解压的内核源码树。
 
-`patches/userspace/` 里的 8 个补丁分别对应 PipeWire、`iio-sensor-proxy`（2 个）、AudioReach DP 音频拓扑、libcamera 0.7.0、`qcom-va-driver`（`libva-v4l2`）、MangoHud `v0.8.4` 和 `tb322fc-hall-lid`（`tb322fc-archlinux`），需要自己拉对应上游源码编译，内核构建脚本不会处理它们。
+`patches/userspace/` 里的 9 个补丁分别对应 PipeWire、`iio-sensor-proxy`（累计补丁 `0009` 已合并 `0002`/`0003`）、AudioReach DP 音频拓扑、libcamera 0.7.0、`qcom-va-driver`（`libva-v4l2`）、MangoHud `v0.8.4` 和 `tb322fc-hall-lid`（`tb322fc-archlinux`），需要自己拉对应上游源码编译，内核构建脚本不会处理它们。
 
 ## 内核与驱动支持范围
 
 按 [手工安装与启动指南](docs/MANUAL-INSTALL.zh-CN.md) 完成内核编译、本机固件提取与三镜像打包后，设备可正常启动进入 Ubuntu Wayland，核心硬件在驱动层均已跑通。
 
-下表仅列出本仓库内核补丁与 8 个上游用户态补丁所覆盖的能力（基于 Linux 7.3.11 + Ubuntu 26.04.1 + Mesa 26.2.4 实测）。完整子系统状态与测试数据见 [docs/HARDWARE-STATUS.md](docs/HARDWARE-STATUS.md) 和 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
+下表仅列出本仓库内核补丁与 9 个上游用户态补丁所覆盖的能力（基于 Linux 7.3.11 + Ubuntu 26.04.1 + Mesa 26.2.4 实测）。完整子系统状态与测试数据见 [docs/HARDWARE-STATUS.md](docs/HARDWARE-STATUS.md) 和 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)。
 
 | 硬件 | 状态 | 说明 |
 |---|---|---|
-| 屏幕与触控 | ✅ | 2560×1600，支持 30 / 60 / 120 / 144 Hz（GNOME 显示设置可直接切），触控同步；支持 CABC / HBM 与 DPU 3×3 色彩矩阵（DRM CTM） |
+| 屏幕与触控 | ✅ | 2560×1600，支持 48 / 60 / 120 / 144 Hz 零黑屏 DFPS VFP 无缝刷新率切换（补丁 0011，统一 144 Hz DSI 时钟，触控全程同步）；支持 CABC / HBM 与 DPU 3×3 色彩矩阵（DRM CTM） |
 | 主动式手写笔 | 🟡 | NT36523N SPI 驱动已写入补丁 0003（压感、倾角、悬停、侧键），我手上还没拿到实体笔，未做真笔验证 |
 | GPU | ✅ | Adreno 730，最高 900 MHz。补丁 0009 修了 UBWC 配置、GMU HFI 中断竞态与故障死锁；配合 Mesa 26.2.4 已不再需要全局 `TU_DEBUG=flushall` |
 | 存储 | ✅ | UFS 3.1，支持 850 MHz OPP（顺序冷读约 1.4–1.6 GB/s），已测 `s2idle` 唤醒后的读写一致性 |
@@ -53,7 +53,7 @@
 | 双 USB-C 与扩展 | ✅ | 长边 USB 3（10 Gbps）+ DP 外接屏；短边 USB 2.0 需切 `TLMM GPIO 88`；MicroSD 卡槽可用 |
 | 音频与马达 | ✅ | 双 CS35L45A 扬声器（需提取本机 `persist` 校准）、WCD938x 麦克风、双 AW86927 线性马达（含 F0 校准）；DP 音频需用户态补丁 0004 和 UCM2 |
 | 摄像头 | ✅ | 13MP / 8MP / 2MP 三摄均能出 30 fps，支持 VCM 对焦和闪光灯；正常色彩与四向旋转需用户态补丁 0001 和 0005 |
-| 无线与传感器 | ✅ | Wi-Fi 6E（ath11k）、蓝牙 5.3、SLPI 传感器、霍尔开关与 CDSP FastRPC 接口；平滑自动旋转需用户态补丁 0002 / 0003 |
+| 无线与传感器 | ✅ | Wi-Fi 6E（ath11k）、蓝牙 5.3、SLPI 传感器、霍尔开关与 CDSP FastRPC 接口；平滑自动旋转、防罗盘空广播与光感死区需用户态补丁 `0009`（累计补丁） |
 
 自己从源码组装时，有四件事绕不开：
 
@@ -127,7 +127,7 @@ out/
 - [桌面、影音与游戏调优笔记](docs/TUNING-NOTES.zh-CN.md) — mpv、浏览器 VA-API、Turnip、休眠和 Wi-Fi 排障
 - [VPU20 硬件编码与 PMK8350 RTC](docs/VPU20-HW-ENCODE-AND-SDAM-RTC.zh-CN.md) — 为什么硬编首帧会复位，以及为什么 `rtc-offset@bc` 会报 `-ERANGE`
 - [短边 USB-C 与小鸡 G8 逆向记录](docs/SHORT-EDGE-USB-AND-G8-FIX.zh-CN.md) — `GPIO 88`、ADSP 日志、SC2150 固件分析与 `GPIO 28/29` 接管思路
-- [用户态补丁说明](patches/userspace/README.md) — 8 个补丁对应的上游项目与许可
+- [用户态补丁说明](patches/userspace/README.md) — 9 个补丁对应的上游项目与许可
 
 ## 实机截图
 
