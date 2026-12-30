@@ -68,7 +68,7 @@ The kernel exposes the hardware; to make the tablet comfortable to use day to da
 
 - `y700-control` GTK4 hardware control center, `y700ctl` CLI, and GNOME 50 Quick Settings / top-bar customizations
 - Background daemons: `y700-smartd` (power profiles & game hooks), `y700-charge-daemon` (charge ceiling & bypass), `y700-hapticd` (tactile feedback), `y700-audio-cal` (post-sleep calibration reload), `y700-usb-autorole`, and `y700-gyro-bridge` (SLPI 6-axis Cemuhook DSU server)
-- Native ARM64 WeType input method integration and frosted on-screen keyboard
+- Open-source Fcitx5 CJK input method integration and frosted on-screen keyboard
 - `y700-camera`, `y700-screenrec`, and `y700-monitor` (2.5K 144 Hz touch second display)
 - Steam / FEX-Emu / Proton / Turnip gaming presets and custom SteamOS HUD
 - `CodeBoot` multi-OS launcher and browser-based WebUSB multi-OS flasher ([tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?lang=en&from=gh_readme))

@@ -68,7 +68,7 @@
 
 - 图形硬件控制中心 `y700-control`、命令行工具 `y700ctl`，以及 GNOME 50 快捷磁贴与状态栏布局
 - 后台守护进程：`y700-smartd`（性能与游戏联动）、`y700-charge-daemon`（充电上限与旁路守护）、`y700-hapticd`（输入法/系统震动）、`y700-audio-cal`（跨休眠重注扬声器校准）、`y700-usb-autorole`（短边 USB 切换与 G8 救援）、`y700-gyro-bridge`（SLPI 六轴陀螺仪 DSU 服务）
-- 原生 ARM64 微信输入法集成与毛玻璃软键盘
+- 开源 Fcitx5 中文输入法集成与毛玻璃软键盘
 - `y700-camera` 触控相机、`y700-screenrec` 录屏工具、`y700-monitor` 触控副屏
 - Steam / FEX-Emu / Proton / Turnip 游戏环境配置与放大字号 SteamOS HUD
 - `CodeBoot` 多系统启动器与浏览器 WebUSB 统一多系统刷机工具（[tool.codecodev.com/y700-flash/](https://tool.codecodev.com/y700-flash/?from=gh_readme_zh)）
